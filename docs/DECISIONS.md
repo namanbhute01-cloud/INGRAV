@@ -97,3 +97,42 @@ Python 3.11/3.12. To keep the architecture's Python 3.10–3.12 support honest,
 - pre-commit `4.6.0` (last 3.10-compatible line).
 
 The test environment runs Python 3.12.3 with NumPy 2.5.4.
+
+## D-009 — Shipped web port is 8010
+
+**Status:** accepted (S1)
+
+The architecture example uses port `8000`, but that port is commonly occupied
+by other development services. The shipped `config/app.yaml` and pydantic
+default use `8010`; `--port` overrides it per run, and `start.sh` passes CLI
+options through. The bind address remains configurable and defaults to
+`0.0.0.0`.
+
+## D-010 — S1 preview is raw video plus server-side ROI/crop overlays
+
+**Status:** accepted (S1)
+
+The S1 preview intentionally does not load Ultralytics. The capture thread
+owns the source and the web layer annotates a copy of the latest frame with
+the normalised ROI, padded crop and derived `imgsz`. The stream is capped by
+`web.preview_fps` / `web.preview_width`; the raw `/api/frame/{cam}.jpg` still
+is full resolution for the S2 editor. Detection boxes replace the annotation
+source in S3 behind the same `LiveState` boundary.
+
+## D-011 — Unread captured frames are counted as dropped
+
+**Status:** accepted (S1)
+
+The reader keeps one latest-frame slot and never queues. A captured frame
+that is overwritten before any consumer retrieves it increments
+`frames_dropped`. This is normal when the source runs faster than the preview
+(e.g. 20 FPS source, 10 FPS preview); the UI labels it "frames skipped" and it
+is not by itself an error indicator.
+
+## D-012 — Test client dependency is Python 3.11+ only
+
+**Status:** accepted (S1)
+
+Starlette's `TestClient` requires `httpx2`, which declares Python >= 3.11.
+It is a dev-only dependency behind a version marker; web tests skip when it is
+unavailable. The application itself still supports Python 3.10–3.12.

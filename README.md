@@ -5,8 +5,9 @@ box on the live view; YOLO26n runs only on that box plus padding; trucks
 entering the box are tracked and logged once per pass with timestamps and
 image evidence. Plate detection and OCR arrive late in V0.1.
 
-**Current stage: S0 — scaffold, configuration and pure core.** The camera
-pipeline, web UI and detector are built in later stages.
+**Current stage: S1 — camera viewer.** The browser shows a live preview from
+a file, webcam or RTSP source, with the configured detection ROI and padded
+inference crop drawn on the frame. Vehicle detection starts in S3.
 
 ## Requirements
 
@@ -14,29 +15,110 @@ pipeline, web UI and detector are built in later stages.
 - Linux (development target), 2+ CPU cores recommended
 - No GPU required for V0.1; measured on the target machine in S6
 
-## Setup
+## Quick start
 
 ```bash
+cd main_folder
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
+
+./start.sh
 ```
 
-The detector (Ultralytics + PyTorch) is an optional extra and is not needed
-for S0–S2:
+`start.sh` validates the configuration, generates the synthetic sample clip on
+first use, starts the server in the background, and waits until the health
+endpoint answers. Open:
+
+**http://127.0.0.1:8010/**
+
+Stop the application with:
 
 ```bash
-pip install -e ".[detect]"   # from S3 onward
+./stop.sh
 ```
 
-## Validate configuration
+Runtime state is kept under `data/`:
+
+| File | Purpose |
+|---|---|
+| `data/app.pid` | PID of the background process |
+| `data/app.log` | JSON application log |
+| `data/samples/sample.mp4` | Generated synthetic clip (not committed) |
+
+If port 8010 is occupied, override it for this run:
+
+```bash
+./start.sh --port 8011
+```
+
+`--host`, `--port` and `--config-dir` are passed through to the application.
+On a headless machine, bind to `127.0.0.1` and forward the port over SSH, or
+bind to `0.0.0.0` and use the machine's LAN address.
+
+## The detector is optional
+
+Ultralytics + PyTorch are not needed for S0–S2. Install them when starting S3:
+
+```bash
+pip install -e ".[detect]"
+```
+
+## What the S1 preview shows
+
+- Live MJPEG feed at up to `web.preview_fps` and `web.preview_width`.
+- Green rectangle: the configured ROI (normalised in `cameras.yaml`).
+- Amber rectangle: the padded inference crop; `imgsz` is derived from it.
+- Connection state, source resolution and FPS, frame age, reconnect count and
+  skipped-frame count.
+- The ROI is currently read-only. The interactive draw/move/resize editor is
+  S2. Detection and the event log are S3–S4.
+
+## Use a real camera
+
+Replace the `source` block in `config/cameras.yaml`. For a webcam:
+
+```yaml
+source:
+  type: webcam
+  url: 0
+```
+
+For RTSP, keep the URL in the environment and never commit it:
+
+```yaml
+source:
+  type: rtsp
+  url: ${CAM_01_URL}
+  rtsp_transport: tcp
+  stall_timeout_s: 5
+```
+
+```bash
+export CAM_01_URL='rtsp://user:pass@camera.local:554/stream1'
+./start.sh
+```
+
+The source is reopened automatically on failure with a 1, 2, 4, 8, 16, 30 s
+backoff. OpenCV is configured with the TCP transport and a socket timeout
+derived from `stall_timeout_s`.
+
+Regenerate the synthetic clip at any time:
+
+```bash
+.venv/bin/python tools/make_synthetic_clip.py
+```
+
+## Validate configuration only
 
 ```bash
 python -m industrial_vision.main --check-config
 ```
 
 Expected: a JSON log line `Configuration valid: 1 camera(s) ...`, exit code 0.
+Invalid configuration exits with code 2 and reports the field path without
+printing secret values.
 
 ## Configuration
 
@@ -46,36 +128,41 @@ Expected: a JSON log line `Configuration valid: 1 camera(s) ...`, exit code 0.
 - Full reference: [`docs/CONFIG.md`](docs/CONFIG.md).
 
 The committed camera config uses a file source so configuration validation
-works without a camera or credentials. Replace it with an RTSP source when the
-owner provides the URL.
+works without a camera or credentials. Replace it when the owner provides the
+real camera URL and clips.
 
 ## Tests and quality
 
 ```bash
-pytest
-ruff check . && ruff format --check .
-mypy src
+.venv/bin/pytest
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/mypy src
+.venv/bin/pre-commit run --all-files
 ```
+
+S1 test highlights:
+
+- **T-10** — a source that fails on a schedule is reopened; frames flow again
+  and the reconnect count is reported.
+- **T-11** — with a fast source and a slow consumer, each retrieval returns the
+  newest frame and frame age stays bounded (no growing backlog).
+- File looping, end-of-stream, missing-source fail-soft, MJPEG/JPEG endpoints,
+  real OpenCV file decoding, deterministic synthetic clip generation.
 
 Pure-module coverage (geometry, trigger, FSM, plate voting) must stay ≥ 90 %.
-At S0:
-
-```bash
-pytest --cov=industrial_vision.core.geometry \
-       --cov=industrial_vision.roi.roi_config \
-       --cov-report=term-missing
-```
 
 ## Layout
 
 ```
 config/                 app.yaml, cameras.yaml
-data/                   runtime DB and evidence (not committed)
+data/                   runtime DB, evidence, PID/log and samples (not committed)
 docs/                   architecture, validation, config, decisions
 models/                 weights (not committed)
 src/industrial_vision/  application package
 tests/                  unit and component tests
-tools/                  benchmarks, validation, synthetic clips (later stages)
+tools/                  synthetic clip, benchmarks, validation (later stages)
+start.sh, stop.sh       local background launch and shutdown
 ```
 
 ## Known limitations (V0.1)
@@ -84,6 +171,7 @@ tools/                  benchmarks, validation, synthetic clips (later stages)
 - ROI rectangle only; no polygons.
 - Decoding the full RTSP stream is unavoidable; only inference is restricted
   to the padded ROI.
+- S1 preview draws the ROI but does not detect vehicles yet.
 - Ultralytics YOLO26 is AGPL-3.0. See [`docs/DECISIONS.md`](docs/DECISIONS.md)
   before any commercial deployment.
 - Real-footage accuracy is unmeasured until the owner supplies clips.
@@ -94,4 +182,5 @@ tools/                  benchmarks, validation, synthetic clips (later stages)
 - [`docs/VALIDATION.md`](docs/VALIDATION.md) — tests and acceptance gates
 - [`docs/OPENCODE_INSTRUCTIONS_V0.1.md`](docs/OPENCODE_INSTRUCTIONS_V0.1.md) — stage plan
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — decisions and deviations
+- [`docs/CONFIG.md`](docs/CONFIG.md) — configuration reference
 - [`CHANGELOG.md`](CHANGELOG.md)

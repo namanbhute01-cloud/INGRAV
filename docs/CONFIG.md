@@ -23,7 +23,7 @@ timezone: Asia/Kolkata
 data_dir: ./data
 web:
   host: 0.0.0.0
-  port: 8000
+  port: 8010
   preview_fps: 10
   preview_width: 960
 logging:
@@ -36,7 +36,7 @@ logging:
 | `timezone` | IANA name | `Asia/Kolkata` | Used for evidence folder dates and UI display. Must exist in the system tz database. |
 | `data_dir` | path | `./data` | Runtime database and evidence. Must not be empty. |
 | `web.host` | string | `0.0.0.0` | Bind address. |
-| `web.port` | int | `8000` | 1–65535. |
+| `web.port` | int | `8010` | 1–65535. Override per run with `--port`. |
 | `web.preview_fps` | int | `10` | MJPEG preview cap; 1–30. |
 | `web.preview_width` | int | `960` | Preview downscale width; 160–3840. |
 | `logging.level` | enum | `INFO` | Root log level. |
@@ -216,3 +216,14 @@ python -m industrial_vision.main --check-config
 
 Exit codes: `0` valid, `2` invalid or unreadable configuration. Success is
 logged as a single structured message.
+
+## Running
+
+```bash
+./start.sh              # background start using config/app.yaml
+./start.sh --port 8011  # per-run web port override
+./stop.sh               # graceful shutdown
+```
+
+`start.sh` waits for `/api/health` before printing the preview URL. The PID
+and log are written to `data/app.pid` and `data/app.log`.

@@ -26,6 +26,8 @@ dependencies = [
 detect = ["ultralytics==8.4.211"]
 dev = [
     "hypothesis==6.160.0",
+    # Starlette's TestClient requires httpx2; it supports Python >= 3.11 only.
+    "httpx2==2.16.0; python_version >= '3.11'",
     "mypy==2.4.1",
     "pre-commit==4.6.0",
     "pytest==9.2.0",
@@ -44,7 +46,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 addopts = "-ra --strict-markers --strict-config"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

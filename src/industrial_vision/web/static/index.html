@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Industrial Vision — Live preview</title>
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">IV</span>
+          <div>
+            <h1>Industrial Vision</h1>
+            <p>ROI vehicle detection &amp; plate logging</p>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <span class="badge" id="stage-badge">Stage S1</span>
+          <span class="clock" id="clock">--:--:--</span>
+        </div>
+      </header>
+
+      <main class="layout">
+        <section class="workspace" aria-label="Live camera preview">
+          <div class="workspace-head">
+            <div class="camera-tabs" id="camera-tabs" aria-label="Cameras"></div>
+            <div class="status-group">
+              <span class="status-pill" id="status-pill">
+                <span class="dot" aria-hidden="true"></span>
+                <span id="status-text">connecting</span>
+              </span>
+              <span class="status-pill ghost" id="stream-pill">
+                <span id="stream-text">waiting for frames</span>
+              </span>
+            </div>
+          </div>
+
+          <div class="video-shell" id="video-shell">
+            <img id="stream" alt="Live camera preview" />
+            <div class="video-fallback" id="video-fallback" hidden>
+              <div>
+                <strong>Preview unavailable</strong>
+                <p id="video-fallback-message">Retrying the camera connection…</p>
+              </div>
+            </div>
+            <span class="live-tag" id="live-tag">LIVE</span>
+            <span class="corner-meta" id="corner-meta"></span>
+          </div>
+
+          <div class="metric-strip">
+            <div class="metric">
+              <span class="metric-label">Resolution</span>
+              <span class="metric-value" id="resolution">—</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Source FPS</span>
+              <span class="metric-value" id="fps">—</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Frame age</span>
+              <span class="metric-value" id="frame-age">—</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Reconnects</span>
+              <span class="metric-value" id="reconnects">0</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Frames skipped</span>
+              <span class="metric-value" id="dropped">0</span>
+            </div>
+          </div>
+        </section>
+
+        <aside class="sidebar">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Detection ROI</h2>
+              <span class="tag">S2 editor next</span>
+            </div>
+            <p class="muted">
+              Default zone from <code>cameras.yaml</code>. The interactive draw /
+              move / resize editor is built in S2.
+            </p>
+            <div class="roi-diagram" aria-hidden="true">
+              <div class="roi-rect" id="roi-rect"></div>
+            </div>
+            <dl class="kv">
+              <div><dt>X</dt><dd id="roi-x">—</dd></div>
+              <div><dt>Y</dt><dd id="roi-y">—</dd></div>
+              <div><dt>Width</dt><dd id="roi-w">—</dd></div>
+              <div><dt>Height</dt><dd id="roi-h">—</dd></div>
+              <div><dt>Padding</dt><dd id="roi-pad">—</dd></div>
+              <div><dt>Model imgsz</dt><dd id="roi-imgsz">—</dd></div>
+            </dl>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Pipeline</h2>
+              <span class="tag" id="pipeline-tag">1 / 6</span>
+            </div>
+            <ol class="pipeline">
+              <li class="done"><span>Scaffold &amp; config</span><em>S0</em></li>
+              <li class="active"><span>Camera viewer</span><em>S1</em></li>
+              <li><span>ROI editor</span><em>S2</em></li>
+              <li><span>Vehicle detection</span><em>S3</em></li>
+              <li><span>Events &amp; evidence</span><em>S4</em></li>
+              <li><span>Plate recognition</span><em>S5</em></li>
+            </ol>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Event log</h2>
+              <span class="tag">empty</span>
+            </div>
+            <div class="empty-state">
+              <span class="empty-icon" aria-hidden="true">◎</span>
+              <p>Vehicle events will appear here once detection is enabled in S3–S4.</p>
+            </div>
+          </section>
+
+          <section class="panel system">
+            <div class="panel-head">
+              <h2>System</h2>
+              <span class="tag" id="engine-status">starting</span>
+            </div>
+            <dl class="kv">
+              <div><dt>Version</dt><dd id="engine-version">—</dd></div>
+              <div><dt>Uptime</dt><dd id="uptime">—</dd></div>
+              <div><dt>Source</dt><dd id="source" class="truncate">—</dd></div>
+              <div><dt>Last update</dt><dd id="last-update">—</dd></div>
+            </dl>
+            <p class="error-line" id="last-error" hidden></p>
+          </section>
+        </aside>
+      </main>
+
+      <footer class="footer">
+        <span>V0.1 · ROI-restricted inference · CPU-first</span>
+        <span>Detection and plate reading are not enabled at this stage.</span>
+      </footer>
+    </div>
+
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>

@@ -34,7 +34,7 @@ class WebConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     host: str = Field(default="0.0.0.0", min_length=1)
-    port: int = Field(default=8000, ge=1, le=65535)
+    port: int = Field(default=8010, ge=1, le=65535)
     preview_fps: int = Field(default=10, ge=1, le=30)
     preview_width: int = Field(default=960, ge=160, le=3840)
 
