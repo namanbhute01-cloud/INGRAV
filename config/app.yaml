@@ -1,0 +1,13 @@
+# Global V0.1 application settings.
+timezone: Asia/Kolkata
+data_dir: ./data
+
+web:
+  host: 0.0.0.0
+  port: 8000
+  preview_fps: 10
+  preview_width: 960
+
+logging:
+  level: INFO
+  json: true

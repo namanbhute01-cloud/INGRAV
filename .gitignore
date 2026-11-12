@@ -1,0 +1,58 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Runtime data: database, evidence, sample clips
+data/*
+!data/.gitkeep
+!data/samples/
+data/samples/*
+!data/samples/.gitkeep
+
+# Model weights and datasets
+models/*
+!models/.gitkeep
+*.pt
+*.onnx
+*.engine
+*.openvino
+*.mlpackage
+datasets/
+
+# Evidence and media
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.mp4
+*.avi
+*.mkv
+*.mov
+*.jpg
+*.jpeg
+*.png
+!docs/**/*.png
+
+# Editor/OS noise
+.DS_Store
+.idea/
+.vscode/

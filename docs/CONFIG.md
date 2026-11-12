@@ -1,0 +1,218 @@
+# Configuration (V0.1)
+
+Configuration is YAML validated by pydantic v2 at start-up. Two files are
+read from the directory passed to `--config-dir` (default `./config`):
+
+- `app.yaml` — global settings
+- `cameras.yaml` — one entry per camera
+
+Every value can be substituted from the environment with `${NAME}`. The
+substitution works inside strings, nested mappings and lists. A missing
+variable is a startup error; values are never echoed in error messages.
+
+Paths such as `data_dir`, `models/yolo26n.pt` and
+`config/bytetrack_v01.yaml` are interpreted relative to the process working
+directory (normally the repository root).
+
+---
+
+## `app.yaml`
+
+```yaml
+timezone: Asia/Kolkata
+data_dir: ./data
+web:
+  host: 0.0.0.0
+  port: 8000
+  preview_fps: 10
+  preview_width: 960
+logging:
+  level: INFO      # DEBUG | INFO | WARNING | ERROR | CRITICAL
+  json: true       # structured JSON logs
+```
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `timezone` | IANA name | `Asia/Kolkata` | Used for evidence folder dates and UI display. Must exist in the system tz database. |
+| `data_dir` | path | `./data` | Runtime database and evidence. Must not be empty. |
+| `web.host` | string | `0.0.0.0` | Bind address. |
+| `web.port` | int | `8000` | 1–65535. |
+| `web.preview_fps` | int | `10` | MJPEG preview cap; 1–30. |
+| `web.preview_width` | int | `960` | Preview downscale width; 160–3840. |
+| `logging.level` | enum | `INFO` | Root log level. |
+| `logging.json` | bool | `true` | One JSON object per line when true. |
+
+---
+
+## `cameras.yaml`
+
+```yaml
+cameras:
+  - id: CAM_01
+    name: Main gate
+    source:
+      type: file                 # rtsp | file | webcam
+      url: data/samples/sample.mp4
+      rtsp_transport: tcp        # rtsp only
+      stall_timeout_s: 5
+      loop: true                 # file only
+      pace: realtime             # file only: realtime | max
+      start_time: null           # file only: ISO-8601 for VideoClock
+    detector:
+      model: models/yolo26n.pt
+      device: auto
+      tracker_cfg: config/bytetrack_v01.yaml
+      classes: [truck]
+      conf: 0.35
+      imgsz_min: 320
+      imgsz_max: 960
+    sampling:
+      sample_fps: 5
+      motion_gate:
+        enabled: true
+        min_area_pct: 0.5
+        keepalive_s: 2
+    events:
+      confirm_hits: 3
+      confirm_window: 5
+      confirm_timeout_s: 2
+      exit_frames: 3
+      lost_timeout_s: 3
+      merge_window_s: 3
+      merge_iou: 0.3
+      min_box_px: 40
+      lap_ref: 100.0
+      best_box_in_ref: 0.6
+      evidence_crop_margin_pct: 0.10
+    default_roi:
+      x: 0.30
+      y: 0.40
+      w: 0.40
+      h: 0.40
+      pad_pct: 0.15
+    plate:
+      enabled: false
+```
+
+### Camera identity
+
+| Key | Required | Notes |
+|---|---|---|
+| `id` | yes | Starts with a letter; letters, digits, `_`, `-`; max 64; unique across cameras. Used in API paths, database rows and evidence folders. |
+| `name` | yes | Human-readable label. |
+
+### `source`
+
+| Key | Type | Default | Validation |
+|---|---|---|---|
+| `type` | `rtsp` / `file` / `webcam` | required | Selects the reader implementation. |
+| `url` | string or int | `null` | RTSP: `rtsp://` or `rtsps://`. File: path or URL. Webcam: integer index, numeric string, or `/dev/videoN`. |
+| `rtsp_transport` | `tcp` / `udp` | `tcp` | Set before opening an RTSP capture. |
+| `stall_timeout_s` | float > 0 | `5.0` | Watchdog threshold before reconnect. |
+| `loop` | bool | `true` | File source restarts at EOF. |
+| `pace` | `realtime` / `max` | `realtime` | `max` is for deterministic validation with `VideoClock`. |
+| `start_time` | ISO-8601 / null | `null` | Naive values are treated as UTC; converted to UTC. |
+
+For RTSP, keep the URL in the environment:
+
+```yaml
+source:
+  type: rtsp
+  url: ${CAM_01_URL}
+```
+
+### `detector`
+
+| Key | Default | Validation |
+|---|---|---|
+| `model` | `models/yolo26n.pt` | Non-empty. |
+| `device` | `auto` | Passed to Ultralytics; `auto` means CUDA if available, else CPU. |
+| `tracker_cfg` | `config/bytetrack_v01.yaml` | Always passed explicitly to `track()`. |
+| `classes` | `[truck]` | Names resolved via `model.names`; non-empty, unique. |
+| `conf` | `0.35` | Strictly between 0 and 1. |
+| `imgsz_min` | `320` | Multiple of 32; ≤ `imgsz_max`. |
+| `imgsz_max` | `960` | Multiple of 32. |
+
+`imgsz` is recomputed from the padded crop with
+`clamp(ceil32(max(crop_w, crop_h)), imgsz_min, imgsz_max)`.
+
+### `sampling`
+
+| Key | Default | Validation |
+|---|---|---|
+| `sample_fps` | `5` | 1–15. Sampling target, not camera FPS. |
+| `motion_gate.enabled` | `true` | Gate only when no active tracks. |
+| `motion_gate.min_area_pct` | `0.5` | > 0 and ≤ 100; percent of downscaled crop pixels changed. |
+| `motion_gate.keepalive_s` | `2` | ≥ 0; periodic forced inference. |
+
+### `events`
+
+| Key | Default | Validation |
+|---|---|---|
+| `confirm_hits` | `3` | ≥ 1 and ≤ `confirm_window`. |
+| `confirm_window` | `5` | ≥ 1. |
+| `confirm_timeout_s` | `2` | > 0. |
+| `exit_frames` | `3` | ≥ 1. |
+| `lost_timeout_s` | `3` | > 0. |
+| `merge_window_s` | `3` | ≥ 0. |
+| `merge_iou` | `0.3` | 0–1. |
+| `min_box_px` | `40` | ≥ 0. |
+| `lap_ref` | `100` | > 0; sharpness reference for best-frame scoring. |
+| `best_box_in_ref` | `0.6` | > 0 and ≤ 1; normalises `box_in` in the score. |
+| `evidence_crop_margin_pct` | `0.10` | 0–1; margin around the vehicle for `crop.jpg`. |
+
+### `default_roi`
+
+Normalised to the frame; never pixels.
+
+| Key | Default | Validation |
+|---|---|---|
+| `x`, `y` | required | `0 ≤ value < 1`. |
+| `w`, `h` | required | `≥ 0.05`; `x+w ≤ 1`; `y+h ≤ 1`. |
+| `pad_pct` | `0.15` | 0–1. Padding is a fraction of the zone size. |
+| `enter_box_overlap` | `0.10` | 0–1. |
+| `enter_zone_cover` | `0.25` | 0–1. |
+| `exit_box_overlap` | `0.02` | 0–1; ≤ `enter_box_overlap`. |
+| `exit_zone_cover` | `0.02` | 0–1; ≤ `enter_zone_cover`. |
+| `enabled` | `true` | Arms detection. |
+| `shape` | `rect` | Reserved for polygons. |
+
+Enter and exit are deliberately different (hysteresis). A vehicle between the
+two thresholds is neither entering nor exiting, so the state does not flap.
+
+### `plate`
+
+| Key | Default | Notes |
+|---|---|---|
+| `enabled` | `false` | S5 only; plate detection and OCR are not built yet. |
+
+---
+
+## Environment substitution
+
+```yaml
+source:
+  type: rtsp
+  url: ${CAM_01_URL}
+```
+
+```bash
+export CAM_01_URL='rtsp://user:pass@camera.local:554/stream1'
+python -m industrial_vision.main --check-config
+```
+
+Missing variables produce an error naming the variable and the field path,
+without printing the value:
+
+```
+environment variable 'CAM_01_URL' is not set (referenced at cameras[0].source.url)
+```
+
+## Checking configuration
+
+```bash
+python -m industrial_vision.main --check-config
+```
+
+Exit codes: `0` valid, `2` invalid or unreadable configuration. Success is
+logged as a single structured message.

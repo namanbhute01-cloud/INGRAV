@@ -1,0 +1,54 @@
+# One camera in V0.1.
+#
+# This committed default is a file source so that `--check-config` works
+# without secrets. To use a real RTSP camera, replace the source block with:
+#
+#   source:
+#     type: rtsp
+#     url: ${CAM_01_URL}
+#     rtsp_transport: tcp
+#
+# and export CAM_01_URL in your shell. Never commit the URL.
+cameras:
+  - id: CAM_01
+    name: Main gate
+    source:
+      type: file
+      url: data/samples/sample.mp4
+      loop: true
+      pace: realtime
+      stall_timeout_s: 5
+    detector:
+      model: models/yolo26n.pt
+      device: auto
+      tracker_cfg: config/bytetrack_v01.yaml
+      classes: [truck]
+      conf: 0.35
+      imgsz_min: 320
+      imgsz_max: 960
+    sampling:
+      sample_fps: 5
+      motion_gate:
+        enabled: true
+        min_area_pct: 0.5
+        keepalive_s: 2
+    events:
+      confirm_hits: 3
+      confirm_window: 5
+      confirm_timeout_s: 2
+      exit_frames: 3
+      lost_timeout_s: 3
+      merge_window_s: 3
+      merge_iou: 0.3
+      min_box_px: 40
+      lap_ref: 100.0
+      best_box_in_ref: 0.6
+      evidence_crop_margin_pct: 0.10
+    default_roi:
+      x: 0.30
+      y: 0.40
+      w: 0.40
+      h: 0.40
+      pad_pct: 0.15
+    plate:
+      enabled: false
