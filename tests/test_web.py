@@ -108,7 +108,7 @@ def test_preview_page_and_frame_api(sample_clip: Path) -> None:
 
         health = client.get("/api/health").json()
         assert health["status"] == "ok"
-        assert health["stage"] == "S1"
+        assert health["stage"] == "S2"
         assert health["detector"]["available"] is False
         camera_health = health["cameras"]["CAM_01"]
         assert camera_health["connected"] is True
@@ -143,6 +143,40 @@ def test_mjpeg_generator_emits_annotated_preview(sample_clip: Path) -> None:
         assert image.shape == (120, 160, 3)
     finally:
         engine.stop()
+
+
+def test_preview_overlay_can_be_disabled(sample_clip: Path) -> None:
+    engine = make_engine(str(sample_clip), preview_width=160)
+    engine.start()
+    try:
+        assert wait_for(lambda: engine.latest_packet("CAM_01") is not None)
+        packet = engine.latest_packet("CAM_01")
+        assert packet is not None
+
+        with_overlay = engine.preview_jpeg("CAM_01", packet, overlay=True)
+        plain = engine.preview_jpeg("CAM_01", packet, overlay=False)
+        assert with_overlay != plain
+
+        annotated = cv2.imdecode(np.frombuffer(with_overlay, dtype=np.uint8), cv2.IMREAD_COLOR)
+        raw = cv2.imdecode(np.frombuffer(plain, dtype=np.uint8), cv2.IMREAD_COLOR)
+        assert annotated is not None and raw is not None
+        assert annotated.shape == raw.shape == (120, 160, 3)
+        assert not np.array_equal(annotated, raw)
+    finally:
+        engine.stop()
+
+
+def test_roi_editor_assets_are_served(sample_clip: Path) -> None:
+    engine = make_engine(str(sample_clip))
+    with TestClient(create_app(engine)) as client:
+        page = client.get("/")
+        assert 'id="roi-canvas"' in page.text
+        assert 'id="roi-input-pad"' in page.text
+        assert 'id="roi-save"' in page.text
+        script = client.get("/static/app.js")
+        assert script.status_code == 200
+        assert "pointerdown" in script.text
+        assert "/roi/reset" in script.text
 
 
 def test_missing_source_fails_soft(tmp_path: Path) -> None:

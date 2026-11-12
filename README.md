@@ -5,15 +5,16 @@ box on the live view; YOLO26n runs only on that box plus padding; trucks
 entering the box are tracked and logged once per pass with timestamps and
 image evidence. Plate detection and OCR arrive late in V0.1.
 
-**Current stage: S1 — camera viewer.** The browser shows a live preview from
-a file, webcam or RTSP source, with the configured detection ROI and padded
-inference crop drawn on the frame. Vehicle detection starts in S3.
+**Current stage: S2 — ROI editor.** The browser shows a live preview from a
+file, webcam or RTSP source, with the operator-controllable detection ROI and
+padded inference crop. ROI changes are versioned in SQLite and hot-applied
+immediately without a process restart. Vehicle detection starts in S3.
 
 ## Requirements
 
 - Python 3.10–3.12
 - Linux (development target), 2+ CPU cores recommended
-- No GPU required for V0.1; measured on the target machine in S6
+- No GPU required for S0–S2; measured on the target machine in S6
 
 ## Quick start
 
@@ -70,10 +71,13 @@ pip install -e ".[detect]"
 - Live MJPEG feed at up to `web.preview_fps` and `web.preview_width`.
 - Green rectangle: the configured ROI (normalised in `cameras.yaml`).
 - Amber rectangle: the padded inference crop; `imgsz` is derived from it.
+- The ROI can be edited in-browser: drag inside the zone to move, drag a handle
+  to resize, adjust X/Y/Width/Height via numeric inputs, set padding and
+  thresholds, then press Save to create a new version, Reset to restore the
+  configured default, or Arm/Disarm to enable/disable detection.
 - Connection state, source resolution and FPS, frame age, reconnect count and
   skipped-frame count.
-- The ROI is currently read-only. The interactive draw/move/resize editor is
-  S2. Detection and the event log are S3–S4.
+- The ROI persists across restarts and survives concurrent PUTs.
 
 ## Use a real camera
 
@@ -149,6 +153,14 @@ S1 test highlights:
   newest frame and frame age stays bounded (no growing backlog).
 - File looping, end-of-stream, missing-source fail-soft, MJPEG/JPEG endpoints,
   real OpenCV file decoding, deterministic synthetic clip generation.
+
+S2 test highlights:
+
+- **T-18** — ROI version survives engine restart; DB restores from last save.
+- **T-19** — 50 concurrent PUTs all return 200, final version 51, no deadlock.
+- **T-03 / T-04** — component tests on D1/D2 clips when provided.
+- Browser verification at 1440×900, 1024×768, 800×620; canvas alignment and
+  editor controls pass all three sizes.
 
 Pure-module coverage (geometry, trigger, FSM, plate voting) must stay ≥ 90 %.
 

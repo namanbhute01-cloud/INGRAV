@@ -1,14 +1,19 @@
-"""HTTP routes for live preview and camera health."""
+"""HTTP routes for live preview, ROI editing and camera health."""
 
 from __future__ import annotations
 
+import logging
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Path, Request, Response
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from industrial_vision.engine import VisionEngine
+from industrial_vision.roi.roi_config import ROIConfig
+from industrial_vision.roi.roi_store import ROIState, ROIStoreError
 from industrial_vision.web.mjpeg import mjpeg_response
+
+LOGGER = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -25,6 +30,23 @@ def _require_camera(engine: VisionEngine, camera_id: str) -> None:
         engine.camera_config(camera_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=f"unknown camera: {camera_id}") from exc
+
+
+def _roi_payload(engine: VisionEngine, camera_id: str, state: ROIState) -> dict[str, object]:
+    camera = engine.camera_config(camera_id)
+    return {
+        "camera_id": camera_id,
+        "version": state.version,
+        "roi": state.roi.model_dump(mode="json"),
+        "default_roi": camera.default_roi.model_dump(mode="json"),
+        "frame": {"width": state.frame_w, "height": state.frame_h},
+        "updated_at": state.created_at,
+    }
+
+
+def _store_failure(camera_id: str, exc: ROIStoreError) -> HTTPException:
+    LOGGER.error("ROI persistence failed: camera=%s error=%s", camera_id, exc)
+    return HTTPException(status_code=503, detail="could not persist ROI configuration")
 
 
 @router.get("/api/cameras")
@@ -61,8 +83,67 @@ def latest_frame(request: Request, camera_id: CameraId) -> Response:
 
 
 @router.get("/stream/{camera_id}.mjpg")
-def mjpeg(request: Request, camera_id: CameraId) -> StreamingResponse:
+def mjpeg(
+    request: Request,
+    camera_id: CameraId,
+    overlay: Annotated[bool, Query(description="Draw ROI and crop overlays")] = True,
+) -> StreamingResponse:
     """Stream the annotated preview as multipart MJPEG."""
     engine = _engine(request)
     _require_camera(engine, camera_id)
-    return mjpeg_response(engine.mjpeg_stream(camera_id))
+    return mjpeg_response(engine.mjpeg_stream(camera_id, overlay=overlay))
+
+
+@router.get("/api/cameras/{camera_id}/roi")
+def get_roi(request: Request, camera_id: CameraId) -> JSONResponse:
+    """Return the active ROI plus its version and the camera default."""
+    engine = _engine(request)
+    _require_camera(engine, camera_id)
+    payload = _roi_payload(engine, camera_id, engine.roi_state(camera_id))
+    return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
+
+
+@router.put("/api/cameras/{camera_id}/roi")
+def put_roi(request: Request, camera_id: CameraId, roi: ROIConfig) -> JSONResponse:
+    """Validate, version and hot-apply a new ROI."""
+    engine = _engine(request)
+    _require_camera(engine, camera_id)
+    try:
+        state = engine.apply_roi(camera_id, roi)
+    except ROIStoreError as exc:
+        raise _store_failure(camera_id, exc) from exc
+    return JSONResponse(content=_roi_payload(engine, camera_id, state))
+
+
+@router.post("/api/cameras/{camera_id}/roi/reset")
+def reset_roi(request: Request, camera_id: CameraId) -> JSONResponse:
+    """Restore the camera's configured default ROI as a new version."""
+    engine = _engine(request)
+    _require_camera(engine, camera_id)
+    try:
+        state = engine.reset_roi(camera_id)
+    except ROIStoreError as exc:
+        raise _store_failure(camera_id, exc) from exc
+    return JSONResponse(content=_roi_payload(engine, camera_id, state))
+
+
+@router.post("/api/cameras/{camera_id}/arm")
+def arm(request: Request, camera_id: CameraId) -> JSONResponse:
+    """Enable detection for a camera."""
+    return _set_armed(request, camera_id, True)
+
+
+@router.post("/api/cameras/{camera_id}/disarm")
+def disarm(request: Request, camera_id: CameraId) -> JSONResponse:
+    """Disable detection for a camera."""
+    return _set_armed(request, camera_id, False)
+
+
+def _set_armed(request: Request, camera_id: str, enabled: bool) -> JSONResponse:
+    engine = _engine(request)
+    _require_camera(engine, camera_id)
+    try:
+        state = engine.set_armed(camera_id, enabled)
+    except ROIStoreError as exc:
+        raise _store_failure(camera_id, exc) from exc
+    return JSONResponse(content=_roi_payload(engine, camera_id, state))

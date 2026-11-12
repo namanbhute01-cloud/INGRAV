@@ -18,7 +18,7 @@
           </div>
         </div>
         <div class="topbar-right">
-          <span class="badge" id="stage-badge">Stage S1</span>
+          <span class="badge" id="stage-badge">Stage S2</span>
           <span class="clock" id="clock">--:--:--</span>
         </div>
       </header>
@@ -40,6 +40,7 @@
 
           <div class="video-shell" id="video-shell">
             <img id="stream" alt="Live camera preview" />
+            <canvas id="roi-canvas" aria-label="ROI editor overlay" hidden></canvas>
             <div class="video-fallback" id="video-fallback" hidden>
               <div>
                 <strong>Preview unavailable</strong>
@@ -75,37 +76,84 @@
         </section>
 
         <aside class="sidebar">
-          <section class="panel">
+          <section class="panel roi-panel">
             <div class="panel-head">
               <h2>Detection ROI</h2>
-              <span class="tag">S2 editor next</span>
+              <span class="tag" id="roi-version">v—</span>
             </div>
-            <p class="muted">
-              Default zone from <code>cameras.yaml</code>. The interactive draw /
-              move / resize editor is built in S2.
+            <p class="muted" id="roi-hint">
+              Drag inside the live view to move the zone, or drag a handle to
+              resize it. Changes apply when you press Save.
             </p>
+            <div class="roi-actions">
+              <button type="button" class="button" id="roi-edit">Edit ROI</button>
+              <button type="button" class="button primary" id="roi-save" hidden>Save</button>
+              <button type="button" class="button" id="roi-cancel" hidden>Cancel</button>
+              <button type="button" class="button" id="roi-arm">Disarm</button>
+              <button type="button" class="button danger" id="roi-reset">Reset</button>
+            </div>
+            <p class="roi-message" id="roi-message" hidden></p>
             <div class="roi-diagram" aria-hidden="true">
               <div class="roi-rect" id="roi-rect"></div>
             </div>
-            <dl class="kv">
-              <div><dt>X</dt><dd id="roi-x">—</dd></div>
-              <div><dt>Y</dt><dd id="roi-y">—</dd></div>
-              <div><dt>Width</dt><dd id="roi-w">—</dd></div>
-              <div><dt>Height</dt><dd id="roi-h">—</dd></div>
-              <div><dt>Padding</dt><dd id="roi-pad">—</dd></div>
+            <div class="roi-fields">
+              <label class="field">
+                <span>X %</span>
+                <input id="roi-input-x" type="number" min="0" max="95" step="0.1" disabled />
+              </label>
+              <label class="field">
+                <span>Y %</span>
+                <input id="roi-input-y" type="number" min="0" max="95" step="0.1" disabled />
+              </label>
+              <label class="field">
+                <span>Width %</span>
+                <input id="roi-input-w" type="number" min="5" max="100" step="0.1" disabled />
+              </label>
+              <label class="field">
+                <span>Height %</span>
+                <input id="roi-input-h" type="number" min="5" max="100" step="0.1" disabled />
+              </label>
+              <label class="field span2">
+                <span>Padding <output id="roi-pad-value">15%</output></span>
+                <input id="roi-input-pad" type="range" min="0" max="50" step="1" disabled />
+              </label>
+            </div>
+            <details class="advanced">
+              <summary>Trigger thresholds</summary>
+              <div class="roi-fields">
+                <label class="field">
+                  <span>Enter box %</span>
+                  <input id="roi-input-enter-box" type="number" min="0" max="100" step="1" disabled />
+                </label>
+                <label class="field">
+                  <span>Enter zone %</span>
+                  <input id="roi-input-enter-zone" type="number" min="0" max="100" step="1" disabled />
+                </label>
+                <label class="field">
+                  <span>Exit box %</span>
+                  <input id="roi-input-exit-box" type="number" min="0" max="100" step="1" disabled />
+                </label>
+                <label class="field">
+                  <span>Exit zone %</span>
+                  <input id="roi-input-exit-zone" type="number" min="0" max="100" step="1" disabled />
+                </label>
+              </div>
+            </details>
+            <dl class="kv compact">
               <div><dt>Model imgsz</dt><dd id="roi-imgsz">—</dd></div>
+              <div><dt>Detection</dt><dd id="roi-saved">—</dd></div>
             </dl>
           </section>
 
           <section class="panel">
             <div class="panel-head">
               <h2>Pipeline</h2>
-              <span class="tag" id="pipeline-tag">1 / 6</span>
+              <span class="tag" id="pipeline-tag">2 / 6</span>
             </div>
             <ol class="pipeline">
               <li class="done"><span>Scaffold &amp; config</span><em>S0</em></li>
-              <li class="active"><span>Camera viewer</span><em>S1</em></li>
-              <li><span>ROI editor</span><em>S2</em></li>
+              <li class="done"><span>Camera viewer</span><em>S1</em></li>
+              <li class="active"><span>ROI editor</span><em>S2</em></li>
               <li><span>Vehicle detection</span><em>S3</em></li>
               <li><span>Events &amp; evidence</span><em>S4</em></li>
               <li><span>Plate recognition</span><em>S5</em></li>

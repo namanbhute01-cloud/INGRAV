@@ -1,8 +1,9 @@
-"""Application engine: camera lifecycle and preview rendering.
+"""Application engine: camera lifecycle, ROI ownership and preview rendering.
 
-S1 owns one :class:`FrameReader` per configured camera and renders the live
-preview (ROI zone and padded inference crop).  Detection, tracking, events and
-plate recognition are added in later stages.
+The engine owns one :class:`FrameReader` per configured camera and one active
+ROI snapshot per camera.  ROI saves are versioned in SQLite and swapped as an
+immutable object, so preview and inference readers always see a consistent
+configuration.  Detection, tracking and events arrive in later stages.
 """
 
 from __future__ import annotations
@@ -30,10 +31,11 @@ from industrial_vision.camera.stream import FrameImage, FrameSource, create_sour
 from industrial_vision.config import AppConfig, CameraConfig, CamerasConfig
 from industrial_vision.core.geometry import choose_imgsz, padded_crop
 from industrial_vision.roi.roi_config import ROIConfig
+from industrial_vision.roi.roi_store import ROIState, ROIStore, ROIStoreError
 
 LOGGER = logging.getLogger(__name__)
 
-STAGE = "S1"
+STAGE = "S2"
 JPEG_QUALITY = 70
 RAW_JPEG_QUALITY = 85
 _PLACEHOLDER_SIZE = (960, 540)
@@ -61,24 +63,29 @@ class VisionEngine:
         cameras_config: CamerasConfig,
         *,
         source_factory: Callable[[CameraConfig], FrameSource] | None = None,
+        roi_store: ROIStore | None = None,
     ) -> None:
         self._app_config = app_config
         self._cameras = {camera.id: camera for camera in cameras_config.cameras}
         self._source_factory = source_factory or create_source
-        self._readers: dict[str, FrameReader] = {}
-        self._rois: dict[str, ROIConfig] = {
-            camera.id: camera.default_roi for camera in cameras_config.cameras
+        self._roi_store = roi_store
+        self._roi_lock = threading.Lock()
+        self._roi_states: dict[str, ROIState] = {
+            camera.id: ROIState(camera_id=camera.id, version=1, roi=camera.default_roi)
+            for camera in cameras_config.cameras
         }
+        self._readers: dict[str, FrameReader] = {}
         self._placeholders: dict[str, bytes] = {}
         self._stop_event = threading.Event()
         self._started_monotonic: float | None = None
 
     # -- lifecycle -----------------------------------------------------
     def start(self) -> None:
-        """Create and start one reader per camera."""
+        """Create and start one reader per camera, restoring saved ROIs."""
         if self._started_monotonic is not None:
             return
         self._stop_event.clear()
+        self._restore_rois()
         for camera in self._cameras.values():
             self._readers[camera.id] = self._build_reader(camera)
         for reader in self._readers.values():
@@ -138,16 +145,121 @@ class VisionEngine:
         return self._readers[camera_id]
 
     def roi(self, camera_id: str) -> ROIConfig:
-        """Return the active ROI (defaults until S2 persistence exists)."""
+        """Return the immutable active ROI for a camera."""
+        return self.roi_state(camera_id).roi
+
+    def roi_state(self, camera_id: str) -> ROIState:
+        """Return the active ROI snapshot (config plus version)."""
         self.camera_config(camera_id)
-        return self._rois[camera_id]
+        with self._roi_lock:
+            return self._roi_states[camera_id]
+
+    def apply_roi(self, camera_id: str, roi: ROIConfig) -> ROIState:
+        """Persist ``roi`` as a new version and hot-swap the active snapshot."""
+        self.camera_config(camera_id)
+        frame_w, frame_h = self._frame_size(camera_id)
+        if self._roi_store is not None:
+            state = self._roi_store.save_new_version(
+                camera_id, roi, frame_w=frame_w, frame_h=frame_h
+            )
+        else:
+            with self._roi_lock:
+                version = self._roi_states[camera_id].version + 1
+            state = ROIState(
+                camera_id=camera_id,
+                version=version,
+                roi=roi,
+                frame_w=frame_w,
+                frame_h=frame_h,
+            )
+        with self._roi_lock:
+            self._roi_states[camera_id] = state
+        LOGGER.info(
+            "ROI applied: camera=%s version=%d enabled=%s zone=(%.3f,%.3f,%.3f,%.3f)",
+            camera_id,
+            state.version,
+            state.roi.enabled,
+            state.roi.x,
+            state.roi.y,
+            state.roi.w,
+            state.roi.h,
+        )
+        return state
+
+    def reset_roi(self, camera_id: str) -> ROIState:
+        """Restore and persist the default ROI from ``cameras.yaml``."""
+        camera = self.camera_config(camera_id)
+        return self.apply_roi(camera_id, camera.default_roi)
+
+    def set_armed(self, camera_id: str, enabled: bool) -> ROIState:
+        """Arm or disarm detection, persisting the state when it changes."""
+        camera = self.camera_config(camera_id)
+        current = self.roi_state(camera_id)
+        if current.roi.enabled == enabled:
+            return current
+        if self._roi_store is not None:
+            frame_w, frame_h = self._frame_size(camera_id)
+            state = self._roi_store.set_enabled(
+                camera_id,
+                enabled,
+                fallback=camera.default_roi,
+                frame_w=frame_w,
+                frame_h=frame_h,
+            )
+        else:
+            state = ROIState(
+                camera_id=camera_id,
+                version=current.version + 1,
+                roi=current.roi.model_copy(update={"enabled": enabled}),
+                frame_w=current.frame_w,
+                frame_h=current.frame_h,
+            )
+        with self._roi_lock:
+            self._roi_states[camera_id] = state
+        LOGGER.info(
+            "Detection %s: camera=%s version=%d",
+            "armed" if enabled else "disarmed",
+            camera_id,
+            state.version,
+        )
+        return state
+
+    def _restore_rois(self) -> None:
+        """Load saved ROIs, seeding a first version from camera defaults."""
+        if self._roi_store is None:
+            return
+        for camera in self._cameras.values():
+            try:
+                self._roi_store.register_camera(camera.id, camera.name, camera.source.masked_source)
+                state = self._roi_store.get_active(camera.id)
+                if state is None:
+                    state = self._roi_store.save_new_version(camera.id, camera.default_roi)
+            except ROIStoreError as exc:
+                LOGGER.error(
+                    "ROI store unavailable for camera=%s; using config default: %s",
+                    camera.id,
+                    exc,
+                )
+                continue
+            with self._roi_lock:
+                self._roi_states[camera.id] = state
+
+    def _frame_size(self, camera_id: str) -> tuple[int | None, int | None]:
+        health = self._reader_health(camera_id)
+        width = health["width"]
+        height = health["height"]
+        return (
+            width if isinstance(width, int) else None,
+            height if isinstance(height, int) else None,
+        )
 
     def camera_list(self) -> list[dict[str, object]]:
         """Describe cameras and their current connection state."""
         result: list[dict[str, object]] = []
         for camera_id, camera in self._cameras.items():
             health = self._reader_health(camera_id)
-            roi = self._rois[camera_id]
+            state = self.roi_state(camera_id)
+            roi = state.roi
             imgsz: int | None = None
             width = health["width"]
             height = health["height"]
@@ -169,6 +281,7 @@ class VisionEngine:
                     "detection": "not_available",
                     "detection_note": "Vehicle detection arrives in S3.",
                     "roi": roi.model_dump(mode="json"),
+                    "roi_version": state.version,
                     "roi_imgsz": imgsz,
                 }
             )
@@ -231,11 +344,14 @@ class VisionEngine:
         height, width = packet.frame.shape[:2]
         return JpegFrame(data=data, seq=packet.seq, age_s=packet.age_s, width=width, height=height)
 
-    def preview_jpeg(self, camera_id: str, packet: FramePacket) -> bytes:
-        """Annotate and downscale one packet for the MJPEG preview."""
-        roi = self._rois[camera_id]
-        frame = packet.frame.copy()
-        _draw_overlay(frame, self._cameras[camera_id], roi, packet)
+    def preview_jpeg(self, camera_id: str, packet: FramePacket, *, overlay: bool = True) -> bytes:
+        """Downscale one packet, optionally annotating ROI and padded crop."""
+        if overlay:
+            roi = self.roi(camera_id)
+            frame = packet.frame.copy()
+            _draw_overlay(frame, self._cameras[camera_id], roi, packet)
+        else:
+            frame = packet.frame
         return _encode_jpeg(frame, JPEG_QUALITY, self._app_config.web.preview_width)
 
     def placeholder_jpeg(self, camera_id: str, message: str = "Waiting for video...") -> bytes:
@@ -281,8 +397,12 @@ class VisionEngine:
             self._placeholders[camera_id] = data
         return data
 
-    def mjpeg_stream(self, camera_id: str) -> Iterator[bytes]:
-        """Yield a paced multipart MJPEG stream for the preview UI."""
+    def mjpeg_stream(self, camera_id: str, *, overlay: bool = True) -> Iterator[bytes]:
+        """Yield a paced multipart MJPEG stream for the preview UI.
+
+        ``overlay=False`` is used while the operator edits the ROI so the
+        server-drawn zone does not double up with the canvas editor.
+        """
         reader = self.reader(camera_id)
         period = 1.0 / self._app_config.web.preview_fps
         last_seq = -1
@@ -298,7 +418,7 @@ class VisionEngine:
             )
             if packet is not None:
                 last_seq = packet.seq
-                last_jpeg = self.preview_jpeg(camera_id, packet)
+                last_jpeg = self.preview_jpeg(camera_id, packet, overlay=overlay)
 
             if last_jpeg is None:
                 last_jpeg = self.placeholder_jpeg(camera_id)

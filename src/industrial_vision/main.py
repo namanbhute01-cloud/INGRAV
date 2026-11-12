@@ -13,6 +13,7 @@ from industrial_vision import __version__
 from industrial_vision.config import ConfigError, load_configs
 from industrial_vision.core.logging import configure_logging
 from industrial_vision.engine import VisionEngine
+from industrial_vision.roi.roi_store import DATABASE_FILENAME, ROIStore, ROIStoreError
 from industrial_vision.web.app import create_app
 
 LOGGER = logging.getLogger(__name__)
@@ -85,7 +86,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         LOGGER.error("Port must be between 1 and 65535 (got %s)", port)
         return 2
 
-    engine = VisionEngine(app_config, cameras_config)
+    try:
+        roi_store = ROIStore(app_config.data_dir / DATABASE_FILENAME)
+    except ROIStoreError as exc:
+        LOGGER.error("Cannot open ROI database: %s", exc)
+        return 2
+
+    engine = VisionEngine(app_config, cameras_config, roi_store=roi_store)
     app = create_app(engine)
     LOGGER.info(
         "Starting Industrial Vision %s on http://%s:%d (%d camera(s): %s)",
@@ -105,6 +112,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     except KeyboardInterrupt:
         LOGGER.info("Interrupted; shutting down")
+    finally:
+        roi_store.close()
     return 0
 
 
