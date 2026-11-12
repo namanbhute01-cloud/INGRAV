@@ -83,3 +83,17 @@ The supported range is Python 3.10–3.12. Code avoids 3.11-only standard
 library features (`datetime.UTC`, `enum.StrEnum`) so the same source runs on
 all supported versions. Newer syntax is used only where `from __future__
 annotations` or 3.10 features make it safe.
+
+## D-008 — Dependency pins respect the Python 3.10–3.12 range
+
+**Status:** accepted (S0)
+
+The newest NumPy (2.5.x), Hypothesis (6.170.x) and pre-commit (4.7.x) require
+Python 3.11/3.12. To keep the architecture's Python 3.10–3.12 support honest,
+`pyproject.toml` pins:
+
+- NumPy `2.2.6` for Python < 3.12 and `2.5.4` for Python >= 3.12.
+- Hypothesis `6.160.0` (last 3.10-compatible line used here).
+- pre-commit `4.6.0` (last 3.10-compatible line).
+
+The test environment runs Python 3.12.3 with NumPy 2.5.4.
