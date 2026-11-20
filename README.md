@@ -5,10 +5,13 @@ box on the live view; YOLO26n runs only on that box plus padding; trucks
 entering the box are tracked and logged once per pass with timestamps and
 image evidence. Plate detection and OCR arrive late in V0.1.
 
-**Current stage: S2 — ROI editor.** The browser shows a live preview from a
-file, webcam or RTSP source, with the operator-controllable detection ROI and
-padded inference crop. ROI changes are versioned in SQLite and hot-applied
-immediately without a process restart. Vehicle detection starts in S3.
+**Current stage: S2 complete; Module 01 detection core implemented.** The
+browser shows a live preview from a file, webcam or RTSP source, with the
+operator-controllable detection ROI and padded inference crop. ROI changes are
+versioned in SQLite and hot-applied immediately without a process restart.
+Module 01 isolates video input, ROI cropping, detection backends and
+benchmarking into a standalone package (`detection_core`) so Mirage and YOLO26n
+can be compared before the application layer commits to one detector.
 
 ## Requirements
 
@@ -65,6 +68,37 @@ Ultralytics + PyTorch are not needed for S0–S2. Install them when starting S3:
 ```bash
 pip install -e ".[detect]"
 ```
+
+## Module 01 — Universal Detection Core
+
+Module 01 is a standalone package for video input, ROI cropping, interchangeable
+detection backends and benchmarking. It does not import the web app, SQLite or
+the event pipeline.
+
+```bash
+# Both backends for the comparison
+pip install -e ".[detection-core]"
+
+python -m detection_core.main check
+python -m detection_core.main preview --source data/samples/sample.mp4 \
+  --backend yolo --frames 2
+python -m detection_core.main benchmark --images /path/to/frames \
+  --backend yolo --backend mirage \
+  --json /tmp/bench.json --markdown /tmp/bench.md
+```
+
+Both backends receive the **same decoded frames and the same padded ROI crop**.
+Boxes are returned in full-frame pixels. The report covers cold start, first
+inference, p50/p95 latency, FPS, RSS, CPU cores, and optional
+precision/recall/F1/mIoU when annotations are supplied.
+
+Mirage is installed through the `mirage` extra (`cactus-compute`, Apache-2.0);
+YOLO remains behind the `detect` extra (`ultralytics`, AGPL-3.0). Neither is
+assumed to be the winner before measurement.
+
+Full design, commands, annotation format and limitations:
+[`docs/MODULE_01.md`](docs/MODULE_01.md). Measured results:
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ## What the S1 preview shows
 
@@ -172,6 +206,7 @@ data/                   runtime DB, evidence, PID/log and samples (not committed
 docs/                   architecture, validation, config, decisions
 models/                 weights (not committed)
 src/industrial_vision/  application package
+src/detection_core/     Module 01: video, ROI, backends, benchmark, CLI
 tests/                  unit and component tests
 tools/                  synthetic clip, benchmarks, validation (later stages)
 start.sh, stop.sh       local background launch and shutdown
@@ -184,14 +219,17 @@ start.sh, stop.sh       local background launch and shutdown
 - Decoding the full RTSP stream is unavoidable; only inference is restricted
   to the padded ROI.
 - S1 preview draws the ROI but does not detect vehicles yet.
-- Ultralytics YOLO26 is AGPL-3.0. See [`docs/DECISIONS.md`](docs/DECISIONS.md)
-  before any commercial deployment.
-- Real-footage accuracy is unmeasured until the owner supplies clips.
+- Module 01 detects vehicles but does not integrate into the web preview or
+  event pipeline yet; that is the next integration step.
+- Real-footage accuracy is unmeasured until the owner supplies clips. Public
+  still images can expose gross class errors but are not a substitute.
 
 ## Documents
 
 - [`docs/ARCHITECTURE_V0.1.md`](docs/ARCHITECTURE_V0.1.md) — design source of truth
 - [`docs/VALIDATION.md`](docs/VALIDATION.md) — tests and acceptance gates
+- [`docs/MODULE_01.md`](docs/MODULE_01.md) — universal detection core
+- [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — measured backend comparison
 - [`docs/OPENCODE_INSTRUCTIONS_V0.1.md`](docs/OPENCODE_INSTRUCTIONS_V0.1.md) — stage plan
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — decisions and deviations
 - [`docs/CONFIG.md`](docs/CONFIG.md) — configuration reference

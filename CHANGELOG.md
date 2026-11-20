@@ -35,6 +35,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - 19 S2 ROI-store and API tests, 21 web integration tests (overlay + editor assets).
 - Browser verification at 1440×900, 1024×768, 800×620; canvas alignment and
   editor controls pass all three sizes.
+- Module 01 universal detection core (`src/detection_core/`): standalone
+  video → ROI crop → detection pipeline with no web, SQLite, tracker, event or
+  plate dependencies.
+- `DetectionBackend` contract (`load`/`detect`/`unload`) with YOLO26n and Cactus
+  Mirage implementations, plus a deterministic `FakeBackend` for tests.
+- Crop-local → full-frame box mapping; Mirage 0–1000 boxes converted to crop
+  pixels before the shared mapping step; dynamic YOLO `imgsz` from crop side.
+- `video/` sources for RTSP, webcam and files with credential masking;
+  `roi/` JSON/YAML config, padded cropper and optional OpenCV ROI editor.
+- Benchmark harness replaying identical decoded frames and crops through every
+  backend: cold start, first inference, p50/p95, FPS, RSS, peak RSS, CPU cores,
+  optional precision/recall/F1/mIoU, per-scenario class counts, JSON and
+  Markdown reports, annotated frames.
+- CLI: `check`, `preview`, `benchmark` (images or sampled clip) and `edit-roi`.
+- Unit/component tests for types, ROI mapping, pipeline, video sources,
+  benchmark accuracy, runner fail-soft, CLI and optional real backends
+  (`slow`); 100 Module 01 tests.
+- Optional extras `mirage` (`cactus-compute==4.2.6`) and `detection-core`
+  (both backends); console script `detection-core`.
+- `docs/MODULE_01.md` design/usage guide and `docs/BENCHMARKS.md` measured
+  comparison.
 
 ### Changed
 - Shipped web port is `8010` (architecture example used `8000`, which is often
@@ -47,6 +68,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   rectangle, so resizing the window never moves the zone; ResizeObserver redraws.
 - MJPEG stream exposes `?overlay=0` query parameter to hide server-drawn ROI
   while the canvas editor is open.
+- Module 01 shares only the pure `industrial_vision.core` value objects and
+  geometry with the app; the rest of the application is not imported.
+- `VideoSource.__enter__` leaves an already-open source untouched, so
+  `open_source(...)` can be used safely in a `with` block.
+- Mypy override for optional runtime stubs (`psutil`, `cactus`, `ultralytics`);
+  coverage now includes `detection_core`.
 
 ### Deprecated
 - (none)

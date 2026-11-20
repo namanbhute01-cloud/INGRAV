@@ -24,6 +24,11 @@ dependencies = [
 # Ultralytics is intentionally optional: it pulls PyTorch, which is not needed
 # for S0-S2 and is too heavy for machines that only edit/replay configuration.
 detect = ["ultralytics==8.4.211"]
+# Mirage is a lightweight Apache-2.0 local vision runtime; installed separately
+# so a YOLO-only machine does not download it.
+mirage = ["cactus-compute==4.2.6"]
+# Module 01 comparison installs both backends.
+detection-core = ["ultralytics==8.4.211", "cactus-compute==4.2.6"]
 dev = [
     "hypothesis==6.160.0",
     # Starlette's TestClient requires httpx2; it supports Python >= 3.11 only.
@@ -39,6 +44,7 @@ dev = [
 
 [project.scripts]
 industrial-vision = "industrial_vision.main:main"
+detection-core = "detection_core.main:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -57,7 +63,7 @@ markers = [
 
 [tool.coverage.run]
 branch = true
-source = ["industrial_vision"]
+source = ["industrial_vision", "detection_core"]
 
 [tool.coverage.report]
 show_missing = true
@@ -79,7 +85,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 ignore = ["E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["industrial_vision"]
+known-first-party = ["industrial_vision", "detection_core"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -92,3 +98,7 @@ plugins = ["pydantic.mypy"]
 warn_unused_configs = true
 show_error_codes = true
 pretty = true
+
+[[tool.mypy.overrides]]
+module = ["psutil", "cactus", "ultralytics", "ultralytics.*"]
+ignore_missing_imports = true
