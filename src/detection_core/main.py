@@ -15,10 +15,11 @@ import argparse
 import importlib
 import json
 import logging
+import os
 import sys
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 
 import cv2
 
@@ -39,6 +40,72 @@ from detection_core.visualization import render_result, save_image
 LOGGER = logging.getLogger(__name__)
 
 BACKENDS = ("yolo", "mirage", "fake")
+Transport = Literal["tcp", "udp"]
+
+
+def _env(name: str, default: str | None = None) -> str | None:
+    """Read an optional environment variable, returning ``default`` when unset."""
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    value = value.strip()
+    return value or default
+
+
+def _env_float(name: str, default: float | None = None) -> float | None:
+    """Read an optional float environment variable."""
+    value = _env(name)
+    if value is None:
+        return default
+    return float(value)
+
+
+def _env_int(name: str, default: int | None = None) -> int | None:
+    """Read an optional integer environment variable."""
+    value = _env(name)
+    if value is None:
+        return default
+    return int(value)
+
+
+def _resolve_source(args: argparse.Namespace) -> str:
+    """Resolve the feed source: CLI flag first, then ``$DETECTION_SOURCE``, then ``$CAM_01_SOURCE_URL``."""
+    source = args.source or _env("DETECTION_SOURCE") or _env("CAM_01_SOURCE_URL")
+    if not source:
+        raise ValueError("no source: pass --source or set DETECTION_SOURCE / CAM_01_SOURCE_URL")
+    return str(source)
+
+
+def _resolve_rtsp_transport(args: argparse.Namespace) -> Transport:
+    """Resolve the RTSP transport: CLI flag first, then ``$CAM_01_RTSP_TRANSPORT``."""
+    transport = args.rtsp_transport or _env("CAM_01_RTSP_TRANSPORT") or "tcp"
+    if transport not in {"tcp", "udp"}:
+        raise ValueError("rtsp_transport must be 'tcp' or 'udp'")
+    return cast(Transport, transport)
+
+
+def _resolve_backends(args: argparse.Namespace) -> list[str]:
+    """Resolve the backend list: repeated CLI flags first, then ``$DETECTION_BACKEND``."""
+    if args.backends:
+        return list(args.backends)
+    name = _env("DETECTION_BACKEND") or "yolo"
+    if name not in BACKENDS:
+        raise ValueError(f"unknown backend {name!r}; expected one of {', '.join(BACKENDS)}")
+    return [name]
+
+
+def _add_source_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--source",
+        default=None,
+        help="RTSP URL, video file, webcam index, or $DETECTION_SOURCE",
+    )
+    parser.add_argument(
+        "--rtsp-transport",
+        default=None,
+        choices=("tcp", "udp"),
+        help="RTSP transport (default: $CAM_01_RTSP_TRANSPORT or tcp)",
+    )
 
 
 def _add_backend_options(parser: argparse.ArgumentParser) -> None:
@@ -47,17 +114,33 @@ def _add_backend_options(parser: argparse.ArgumentParser) -> None:
         dest="backends",
         action="append",
         choices=BACKENDS,
-        help="backend name; repeat for a benchmark (default: yolo)",
+        help="backend name; repeat for a benchmark (default: $DETECTION_BACKEND or yolo)",
     )
-    parser.add_argument("--model", default="yolo26n.pt", help="YOLO weights path")
+    parser.add_argument(
+        "--model", default=None, help="YOLO weights path (default: $DETECTION_MODEL or yolo26n.pt)"
+    )
     parser.add_argument(
         "--classes",
-        default="truck,bus,car",
-        help="comma-separated class names (empty string keeps every Mirage label)",
+        default=None,
+        help="comma-separated class names (default: $DETECTION_CLASSES or truck,bus,car)",
     )
-    parser.add_argument("--conf", type=float, default=None, help="confidence threshold")
-    parser.add_argument("--imgsz", type=int, default=640, help="YOLO input size (multiple of 32)")
-    parser.add_argument("--device", default="auto", help="YOLO device, e.g. cpu or 0")
+    parser.add_argument(
+        "--conf",
+        type=float,
+        default=None,
+        help="confidence threshold (default: $DETECTION_CONF or 0.35)",
+    )
+    parser.add_argument(
+        "--imgsz",
+        type=int,
+        default=None,
+        help="YOLO input size (multiple of 32; default: $DETECTION_IMGSZ or 640)",
+    )
+    parser.add_argument(
+        "--device",
+        default=None,
+        help="YOLO device, e.g. cpu or 0 (default: $DETECTION_DEVICE or auto)",
+    )
     parser.add_argument("--mirage-weights", default=None, help="optional Mirage weights path")
     parser.add_argument("--max-objects", type=int, default=50, help="Mirage object cap")
 
@@ -96,17 +179,24 @@ def _resolve_roi(args: argparse.Namespace) -> ROIConfig:
 
 
 def _classes(args: argparse.Namespace) -> tuple[str, ...]:
-    return tuple(part.strip().lower() for part in str(args.classes).split(",") if part.strip())
+    raw = (
+        args.classes if args.classes is not None else (_env("DETECTION_CLASSES") or "truck,bus,car")
+    )
+    return tuple(part.strip().lower() for part in str(raw).split(",") if part.strip())
 
 
 def _build_backend(name: str, args: argparse.Namespace) -> Any:
+    conf = (
+        float(args.conf) if args.conf is not None else float(_env_float("DETECTION_CONF") or 0.35)
+    )
+    imgsz = int(args.imgsz) if args.imgsz is not None else int(_env_int("DETECTION_IMGSZ") or 640)
     return create_backend(
         name,
-        model=args.model,
+        model=args.model or _env("DETECTION_MODEL") or "yolo26n.pt",
         classes=_classes(args),
-        conf=args.conf,
-        imgsz=args.imgsz,
-        device=args.device,
+        conf=conf,
+        imgsz=imgsz,
+        device=args.device or _env("DETECTION_DEVICE") or "auto",
         mirage_weights=args.mirage_weights,
         mirage_max_objects=args.max_objects,
     )
@@ -121,7 +211,7 @@ def _module_version(module_name: str) -> str | None:
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
-    root = Path(args.model).expanduser()
+    root = Path(args.model or _env("DETECTION_MODEL") or "yolo26n.pt").expanduser()
     payload: dict[str, Any] = {
         "module": "detection_core",
         "version": __version__,
@@ -142,7 +232,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
 
 
 def _cmd_preview(args: argparse.Namespace) -> int:
-    names = args.backends or ["yolo"]
+    names = _resolve_backends(args)
     if len(names) != 1:
         raise ValueError("preview accepts exactly one --backend")
     roi = _resolve_roi(args)
@@ -151,7 +241,10 @@ def _cmd_preview(args: argparse.Namespace) -> int:
     output_dir = Path(args.out).expanduser() if args.out else None
     produced = 0
     try:
-        with OpenCVVideoSource(args.source) as source:
+        with OpenCVVideoSource(
+            _resolve_source(args),
+            rtsp_transport=_resolve_rtsp_transport(args),
+        ) as source:
             for _ in range(args.frames):
                 packet = source.read()
                 if packet is None:
@@ -177,15 +270,14 @@ def _cmd_preview(args: argparse.Namespace) -> int:
     finally:
         backend.unload()
     if produced == 0:
-        raise VideoSourceError(f"no frames could be read from {args.source!r}")
+        raise VideoSourceError(f"no frames could be read from {_resolve_source(args)!r}")
     return 0
 
 
 def _cmd_benchmark(args: argparse.Namespace) -> int:
-    if bool(args.images) == bool(args.source):
-        raise ValueError("choose exactly one of --images or --source")
-    roi = _resolve_roi(args)
     if args.images:
+        if args.source:
+            raise ValueError("choose exactly one of --images or --source")
         samples = load_image_samples(
             args.images,
             scenario=args.scenario,
@@ -193,12 +285,12 @@ def _cmd_benchmark(args: argparse.Namespace) -> int:
         )
     else:
         samples = load_video_samples(
-            args.source,
+            _resolve_source(args),
             count=args.frames,
             scenario=args.scenario,
         )
-    names = args.backends or ["yolo"]
-    backends = [_build_backend(name, args) for name in names]
+    roi = _resolve_roi(args)
+    backends = [_build_backend(name, args) for name in _resolve_backends(args)]
     report = run_benchmark(
         samples,
         backends,
@@ -222,14 +314,16 @@ def _cmd_benchmark(args: argparse.Namespace) -> int:
 def _cmd_edit_roi(args: argparse.Namespace) -> int:
     initial = load_roi(args.initial) if args.initial else None
     frame = None
-    with OpenCVVideoSource(args.source) as source:
+    with OpenCVVideoSource(_resolve_source(args)) as source:
         for _ in range(args.frame_index + 1):
             packet = source.read()
             if packet is None:
                 break
             frame = packet.image
     if frame is None:
-        raise VideoSourceError(f"no frame {args.frame_index} could be read from {args.source!r}")
+        raise VideoSourceError(
+            f"no frame {args.frame_index} could be read from {_resolve_source(args)!r}"
+        )
     edited = interactive_edit(frame, initial)
     if edited is None:
         print("ROI edit cancelled", file=sys.stderr)
@@ -253,15 +347,15 @@ def build_parser() -> argparse.ArgumentParser:
     check.set_defaults(func=_cmd_check)
 
     preview = sub.add_parser("preview", help="run one backend on a live/file source")
-    preview.add_argument("--source", required=True, help="RTSP URL, video file, webcam index")
     preview.add_argument("--frames", type=int, default=1, help="frames to process")
     preview.add_argument("--out", default=None, help="directory for annotated frames")
+    _add_source_options(preview)
     _add_roi_options(preview)
     _add_backend_options(preview)
     preview.set_defaults(func=_cmd_preview)
 
     bench = sub.add_parser("benchmark", help="compare backends on identical frames and crops")
-    bench.add_argument("--source", default=None, help="video file or live source")
+    _add_source_options(bench)
     bench.add_argument("--images", default=None, help="directory of still images")
     bench.add_argument("--frames", type=int, default=5, help="frames sampled from a clip")
     bench.add_argument("--scenario", default=None, help="scenario label override")
@@ -278,7 +372,7 @@ def build_parser() -> argparse.ArgumentParser:
     bench.set_defaults(func=_cmd_benchmark)
 
     editor = sub.add_parser("edit-roi", help="draw a normalised ROI with an OpenCV window")
-    editor.add_argument("--source", required=True, help="RTSP URL, video file, webcam index")
+    _add_source_options(editor)
     editor.add_argument("--frame-index", type=int, default=0, help="frame to display")
     editor.add_argument("--initial", default=None, help="existing JSON/YAML ROI to start from")
     editor.add_argument("--output", default="roi.json", help="output ROI file")

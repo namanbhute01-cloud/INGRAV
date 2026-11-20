@@ -7,6 +7,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 
 from detection_core.main import build_parser, main
 
@@ -143,3 +144,82 @@ def test_benchmark_cli_accepts_roi_file(tmp_path: Path) -> None:
         ]
     )
     assert code == 0
+
+
+def test_resolve_source_prefers_cli_then_env(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_clip: Path,
+) -> None:
+    from detection_core.main import _resolve_source
+
+    monkeypatch.delenv("DETECTION_SOURCE", raising=False)
+    monkeypatch.delenv("CAM_01_SOURCE_URL", raising=False)
+    args = build_parser().parse_args(["preview", "--source", str(sample_clip)])
+    assert _resolve_source(args) == str(sample_clip)
+
+    monkeypatch.setenv("DETECTION_SOURCE", str(sample_clip))
+    args = build_parser().parse_args(["preview"])
+    assert _resolve_source(args) == str(sample_clip)
+
+    monkeypatch.delenv("DETECTION_SOURCE", raising=False)
+    monkeypatch.setenv("CAM_01_SOURCE_URL", str(sample_clip))
+    args = build_parser().parse_args(["preview"])
+    assert _resolve_source(args) == str(sample_clip)
+
+    monkeypatch.delenv("CAM_01_SOURCE_URL", raising=False)
+    with pytest.raises(ValueError):
+        _resolve_source(build_parser().parse_args(["preview"]))
+
+
+def test_resolve_rtsp_transport_env_and_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    from detection_core.main import _resolve_rtsp_transport
+
+    args = build_parser().parse_args(["preview", "--source", "rtsp://h/s"])
+    assert _resolve_rtsp_transport(args) == "tcp"
+    assert (
+        build_parser()
+        .parse_args(["preview", "--source", "rtsp://h/s", "--rtsp-transport", "udp"])
+        .rtsp_transport
+        == "udp"
+    )
+
+    monkeypatch.setenv("CAM_01_RTSP_TRANSPORT", "udp")
+    args = build_parser().parse_args(["preview", "--source", "rtsp://h/s"])
+    assert _resolve_rtsp_transport(args) == "udp"
+
+    monkeypatch.setenv("CAM_01_RTSP_TRANSPORT", "carrier-pigeon")
+    with pytest.raises(ValueError):
+        _resolve_rtsp_transport(build_parser().parse_args(["preview", "--source", "rtsp://h/s"]))
+
+
+def test_resolve_backends_env_and_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    from detection_core.main import _resolve_backends
+
+    monkeypatch.delenv("DETECTION_BACKEND", raising=False)
+    assert _resolve_backends(build_parser().parse_args(["benchmark", "--images", "frames"])) == [
+        "yolo"
+    ]
+    assert _resolve_backends(
+        build_parser().parse_args(["preview", "--source", "x", "--backend", "fake"])
+    ) == ["fake"]
+
+    monkeypatch.setenv("DETECTION_BACKEND", "mirage")
+    assert _resolve_backends(build_parser().parse_args(["preview", "--source", "x"])) == ["mirage"]
+
+    monkeypatch.setenv("DETECTION_BACKEND", "nope")
+    with pytest.raises(ValueError):
+        _resolve_backends(build_parser().parse_args(["preview", "--source", "x"]))
+
+
+def test_preview_uses_env_source_and_backend(
+    sample_clip: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DETECTION_SOURCE", str(sample_clip))
+    monkeypatch.setenv("DETECTION_BACKEND", "fake")
+    monkeypatch.delenv("CAM_01_SOURCE_URL", raising=False)
+    output = tmp_path / "env_preview"
+    code = main(["preview", "--frames", "1", "--out", str(output)])
+    assert code == 0
+    assert list(output.glob("*.jpg"))

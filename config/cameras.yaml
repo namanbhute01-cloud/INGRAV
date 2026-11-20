@@ -1,14 +1,23 @@
 # One camera in V0.1.
 #
 # This committed default is a file source so that `--check-config` works
-# without secrets. To use a real RTSP camera, replace the source block with:
+# without secrets. To use a real RTSP camera, a webcam, or any other video
+# feed (for simulation or evaluation), set the source through the environment
+# (see `.env.example`) and adjust the source block:
 #
-#   source:
-#     type: rtsp
-#     url: ${CAM_01_URL}
-#     rtsp_transport: tcp
+#   CAM_01_SOURCE_TYPE=rtsp
+#   CAM_01_SOURCE_URL=rtsp://username:password@camera.example.local:554/stream1
 #
-# and export CAM_01_URL in your shell. Never commit the URL.
+#   CAM_01_SOURCE_TYPE=webcam
+#   CAM_01_SOURCE_URL=0
+#
+#   CAM_01_SOURCE_TYPE=file
+#   CAM_01_SOURCE_URL=data/samples/sample.mp4
+#
+# RTSP transport: CAM_01_RTSP_TRANSPORT=tcp|udp (default tcp).
+#
+# Never commit real credentials.
+
 cameras:
   - id: CAM_01
     name: Main gate

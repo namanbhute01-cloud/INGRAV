@@ -86,6 +86,36 @@ pip install -e ".[detection-core]"
 decision is still open (see `docs/DECISIONS.md` D-001/D-019). Set
 `CACTUS_TELEMETRY=0` to disable Mirage's anonymous usage counter.
 
+## Environment variables
+
+The CLI resolves feed and backend defaults from the environment; explicit CLI
+flags always win:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DETECTION_SOURCE` | — | Feed source: RTSP URL, video file path, or webcam index |
+| `DETECTION_BACKEND` | `yolo` | Backend: `yolo` \| `mirage` \| `fake` |
+| `DETECTION_MODEL` | `yolo26n.pt` | YOLO weights path |
+| `DETECTION_CLASSES` | `truck,bus,car` | Comma-separated class names |
+| `DETECTION_CONF` | `0.35` | Confidence threshold |
+| `DETECTION_IMGSZ` | `640` | YOLO input size (multiple of 32, clamped to 320–960) |
+| `DETECTION_DEVICE` | `auto` | YOLO device (`auto` \| `cpu` \| `0`) |
+| `CAM_01_SOURCE_TYPE` | `file` | Source type: `rtsp` \| `file` \| `webcam` |
+| `CAM_01_SOURCE_URL` | `data/samples/sample.mp4` | Source value: stream / file / index |
+| `CAM_01_RTSP_TRANSPORT` | `tcp` | RTSP transport: `tcp` \| `udp` |
+
+Example — run the Mirage backend on an RTSP feed with no CLI flags:
+
+```bash
+export CAM_01_SOURCE_TYPE=rtsp
+export CAM_01_SOURCE_URL='rtsp://user:password@camera.local:554/stream1'
+export DETECTION_BACKEND=mirage
+python -m detection_core.main preview --frames 3 --out /tmp/module01-preview
+```
+
+`.env.example` documents the same variables; copy it to `.env` and source it
+with `set -a; source .env; set +a` (the process does not auto-load `.env`).
+
 ## Commands
 
 Report runtime, model and hardware availability:

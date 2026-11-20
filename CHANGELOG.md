@@ -56,6 +56,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (both backends); console script `detection-core`.
 - `docs/MODULE_01.md` design/usage guide and `docs/BENCHMARKS.md` measured
   comparison.
+- Module 01 environment-driven configuration: `DETECTION_SOURCE`, `DETECTION_BACKEND`,
+  `DETECTION_MODEL`, `DETECTION_CLASSES`, `DETECTION_CONF`, `DETECTION_IMGSZ`,
+  `DETECTION_DEVICE` and camera source variables `CAM_01_SOURCE_TYPE`,
+  `CAM_01_SOURCE_URL`, `CAM_01_RTSP_TRANSPORT` resolve CLI defaults; CLI flags
+  take precedence; any feed type supported (RTSP / IP camera, video file for
+  simulation, webcam).
+- `docs/BENCHMARKS.md` created with the measured Module 01 numbers (synthetic
+  clip and licensed stills benchmark runs).
 
 ### Changed
 - Shipped web port is `8010` (architecture example used `8000`, which is often
