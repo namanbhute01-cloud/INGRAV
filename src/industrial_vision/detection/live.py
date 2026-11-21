@@ -21,6 +21,7 @@ from detection_core.types import Detection
 from detection_core.types import ROIConfig as CoreROIConfig
 from industrial_vision.camera.frame_reader import FrameReader
 from industrial_vision.core.types import PRect
+from industrial_vision.detection.evidence import EvidenceStore
 from industrial_vision.detection.settings import MonitorConfig
 from industrial_vision.detection.tracker import IouTracker, TrackedDetection
 from industrial_vision.roi.roi_store import ROIState
@@ -124,6 +125,7 @@ class LiveDetectionWorker:
         imgsz_min: int = 320,
         imgsz_max: int = 960,
         tracker: IouTracker | None = None,
+        evidence_store: EvidenceStore | None = None,
     ) -> None:
         if sample_fps <= 0.0:
             raise ValueError("sample_fps must be > 0")
@@ -136,6 +138,7 @@ class LiveDetectionWorker:
         self._imgsz_min = imgsz_min
         self._imgsz_max = imgsz_max
         self._tracker = tracker or IouTracker()
+        self._evidence_store = evidence_store
         self._state_lock = threading.Lock()
         self._state = LiveDetectionState(
             camera_id=camera_id,
@@ -351,6 +354,14 @@ class LiveDetectionWorker:
             current_monitor = self._monitor_config()
             filtered = filter_detections(result.detections, current_monitor)
             tracked = self._tracker.update(filtered, now_s=time.monotonic())
+            if self._evidence_store is not None:
+                for tracked_item in tracked:
+                    self._evidence_store.capture(
+                        self._camera_id,
+                        tracked_item,
+                        packet.frame,
+                        seq=packet.seq,
+                    )
             self._last_error = None
             self._publish(
                 status="running",

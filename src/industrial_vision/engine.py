@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import timezone
 from functools import partial
+from pathlib import Path
 from typing import cast
 
 import cv2
@@ -32,6 +33,7 @@ from industrial_vision.camera.frame_reader import (
 from industrial_vision.camera.stream import FrameImage, FrameSource, create_source
 from industrial_vision.config import AppConfig, CameraConfig, CamerasConfig
 from industrial_vision.core.geometry import choose_imgsz, padded_crop
+from industrial_vision.detection.evidence import EvidenceStore
 from industrial_vision.detection.live import LiveDetectionState, LiveDetectionWorker
 from industrial_vision.detection.settings import MonitorConfig
 from industrial_vision.detection.tracker import TrackedDetection
@@ -70,6 +72,7 @@ class VisionEngine:
         source_factory: Callable[[CameraConfig], FrameSource] | None = None,
         roi_store: ROIStore | None = None,
         backend_factory: Callable[[CameraConfig], DetectionBackend] | None = None,
+        evidence_directory: Path | None = None,
     ) -> None:
         self._app_config = app_config
         self._cameras = {camera.id: camera for camera in cameras_config.cameras}
@@ -77,6 +80,9 @@ class VisionEngine:
         self._backend_factory = backend_factory or _build_backend
         self._roi_store = roi_store
         self._roi_lock = threading.Lock()
+        self._evidence_store = EvidenceStore(
+            evidence_directory or app_config.data_dir / "detectedstuff"
+        )
         self._roi_states: dict[str, ROIState] = {
             camera.id: ROIState(camera_id=camera.id, version=1, roi=camera.default_roi)
             for camera in cameras_config.cameras
@@ -155,6 +161,7 @@ class VisionEngine:
             sample_fps=camera.sampling.sample_fps,
             imgsz_min=detector.imgsz_min,
             imgsz_max=detector.imgsz_max,
+            evidence_store=self._evidence_store,
         )
 
     # -- camera API ----------------------------------------------------

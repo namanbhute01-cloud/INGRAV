@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 
+import cv2
+import numpy as np
 import pytest
 
 from detection_core.types import Detection
 from industrial_vision.core.types import PRect
+from industrial_vision.detection.evidence import EvidenceStore
 from industrial_vision.detection.live import filter_detections
 from industrial_vision.detection.settings import MonitorConfig
 from industrial_vision.detection.tracker import IouTracker
@@ -65,3 +69,20 @@ def test_filter_detections_with_empty_class_list_keeps_all_names() -> None:
     kept = filter_detections([_detection(conf=0.5, class_name="person")], monitor)
     assert len(kept) == 1
     assert kept[0].class_name == "person"
+
+
+def test_evidence_store_writes_the_detected_crop(tmp_path: Path) -> None:
+    store = EvidenceStore(tmp_path)
+    tracker = IouTracker()
+    tracked = tracker.update(
+        [_detection(x0=10, y0=10, x1=50, y1=60, conf=0.9, class_name="truck")],
+        now_s=0.0,
+    )[0]
+    frame = np.full((120, 320, 3), 35, dtype=np.uint8)
+    target = store.capture("CAM_01", tracked, frame, seq=7)
+    assert target is not None
+    assert target.exists()
+    saved = cv2.imread(str(target), cv2.IMREAD_COLOR)
+    assert saved is not None
+    assert saved.shape == (50, 40, 3)
+    assert (saved == 35).all()

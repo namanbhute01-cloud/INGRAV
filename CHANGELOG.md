@@ -72,6 +72,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   drive `config/cameras.yaml` directly; one `.env` file selects the feed.
 - Verified YOLO detection end-to-end on the local webcam and on a recorded
   video through the Module 01 CLI.
+- Live evidence capture: detected crops are written through the fail-soft
+  `EvidenceStore` to `data/detectedstuff/<camera_id>/<class>_<track>_<seq>.jpg`
+  whenever the live worker accepts a tracked detection.
 - S3 live web detection path: the engine builds one detection backend per
   camera through the injected backend factory and
   `industrial_vision.detection.live.LiveDetectionWorker` runs it on the padded
