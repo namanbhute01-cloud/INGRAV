@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from industrial_vision.roi.roi_config import ROIConfig
 
-_ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
 
 
@@ -309,13 +309,15 @@ def _substitute_env(value: Any, path: str = "") -> Any:
 
         def replace(match: re.Match[str]) -> str:
             name = match.group(1)
-            try:
+            default = match.group(2)
+            if name in os.environ:
                 return os.environ[name]
-            except KeyError as exc:
-                location = path or "<root>"
-                raise ConfigError(
-                    f"environment variable {name!r} is not set (referenced at {location})"
-                ) from exc
+            if default is not None:
+                return default
+            location = path or "<root>"
+            raise ConfigError(
+                f"environment variable {name!r} is not set (referenced at {location})"
+            )
 
         return _ENV_PATTERN.sub(replace, value)
     if isinstance(value, dict):

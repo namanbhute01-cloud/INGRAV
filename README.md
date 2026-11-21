@@ -113,34 +113,51 @@ Full design, commands, annotation format and limitations:
   skipped-frame count.
 - The ROI persists across restarts and survives concurrent PUTs.
 
-## Use a real camera
+## Choose a camera or video source
 
-Replace the `source` block in `config/cameras.yaml`. For a webcam:
-
-```yaml
-source:
-  type: webcam
-  url: 0
-```
-
-For RTSP, keep the URL in the environment and never commit it:
-
-```yaml
-source:
-  type: rtsp
-  url: ${CAM_01_URL}
-  rtsp_transport: tcp
-  stall_timeout_s: 5
-```
+`config/cameras.yaml` is environment-driven. Copy the template once:
 
 ```bash
-export CAM_01_URL='rtsp://user:pass@camera.local:554/stream1'
-./start.sh
+cp .env.example .env
 ```
 
-The source is reopened automatically on failure with a 1, 2, 4, 8, 16, 30 s
-backoff. OpenCV is configured with the TCP transport and a socket timeout
-derived from `stall_timeout_s`.
+The app and the Module 01 CLI both load `.env` automatically. Edit the active
+block for your feed; shell exports still take precedence.
+
+**Webcam** (local USB or built-in camera):
+
+```dotenv
+CAM_01_SOURCE_TYPE=webcam
+CAM_01_SOURCE_URL=0
+```
+
+If index `0` is the wrong device, try `1`, or use `/dev/video0`.
+
+**RTSP / IP / CCTV camera:**
+
+```dotenv
+CAM_01_SOURCE_TYPE=rtsp
+CAM_01_SOURCE_URL=rtsp://user:password@camera.local:554/stream1
+CAM_01_RTSP_TRANSPORT=tcp
+```
+
+**Recorded video** (for detection or replaying a real pass):
+
+```dotenv
+CAM_01_SOURCE_TYPE=file
+CAM_01_SOURCE_URL=/home/me/videos/truck_gate.mp4
+```
+
+Then start the app with `./start.sh`, or run a one-off Module 01 preview:
+
+```bash
+python -m detection_core.main preview --frames 3 --out /tmp/preview
+```
+
+`.env` is gitignored; never commit real credentials. The source is reopened
+automatically on failure with a 1, 2, 4, 8, 16, 30 s backoff. OpenCV is
+configured with the TCP transport and a socket timeout derived from
+`stall_timeout_s`.
 
 Regenerate the synthetic clip at any time:
 
@@ -162,12 +179,12 @@ printing secret values.
 
 - `config/app.yaml` — timezone, data directory, web and logging settings.
 - `config/cameras.yaml` — camera source, detector, sampling, events, default ROI.
-- Secrets such as `CAM_01_URL` come from the environment; see `.env.example`.
+- Camera source and secrets come from `.env` or the shell; see `.env.example`.
 - Full reference: [`docs/CONFIG.md`](docs/CONFIG.md).
 
-The committed camera config uses a file source so configuration validation
-works without a camera or credentials. Replace it when the owner provides the
-real camera URL and clips.
+Without `.env`, the committed camera config falls back to the synthetic file
+source so configuration validation works without a camera or credentials.
+Set the source in `.env` when real feeds or clips are available.
 
 ## Tests and quality
 

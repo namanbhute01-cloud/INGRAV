@@ -6,9 +6,18 @@ read from the directory passed to `--config-dir` (default `./config`):
 - `app.yaml` — global settings
 - `cameras.yaml` — one entry per camera
 
-Every value can be substituted from the environment with `${NAME}`. The
-substitution works inside strings, nested mappings and lists. A missing
-variable is a startup error; values are never echoed in error messages.
+Every value can be substituted from the environment with `${NAME}` or
+`${NAME:-default}`. The substitution works inside strings, nested mappings and
+lists. A missing variable without a default is a startup error; values are
+never echoed in error messages.
+
+Both entrypoints load `.env` from the working directory before reading the
+YAML. Shell-exported variables take precedence over the file. Copy
+`.env.example` to `.env` (gitignored) to configure a source once:
+
+```bash
+cp .env.example .env
+```
 
 Paths such as `data_dir`, `models/yolo26n.pt` and
 `config/bytetrack_v01.yaml` are interpreted relative to the process working
@@ -51,9 +60,9 @@ cameras:
   - id: CAM_01
     name: Main gate
     source:
-      type: file                 # rtsp | file | webcam
-      url: data/samples/sample.mp4
-      rtsp_transport: tcp        # rtsp only
+      type: "${CAM_01_SOURCE_TYPE:-file}"                    # rtsp | file | webcam
+      url: "${CAM_01_SOURCE_URL:-data/samples/sample.mp4}"
+      rtsp_transport: "${CAM_01_RTSP_TRANSPORT:-tcp}"        # rtsp only
       stall_timeout_s: 5
       loop: true                 # file only
       pace: realtime             # file only: realtime | max
@@ -113,12 +122,21 @@ cameras:
 | `pace` | `realtime` / `max` | `realtime` | `max` is for deterministic validation with `VideoClock`. |
 | `start_time` | ISO-8601 / null | `null` | Naive values are treated as UTC; converted to UTC. |
 
-For RTSP, keep the URL in the environment:
+The shipped `cameras.yaml` reads all three source fields from the environment,
+so one `.env` file selects the feed without editing YAML:
 
-```yaml
-source:
-  type: rtsp
-  url: ${CAM_01_URL}
+```dotenv
+# webcam
+CAM_01_SOURCE_TYPE=webcam
+CAM_01_SOURCE_URL=0
+
+# RTSP / IP / CCTV
+# CAM_01_SOURCE_TYPE=rtsp
+# CAM_01_SOURCE_URL=rtsp://user:pass@camera.local:554/stream1
+
+# recorded video
+# CAM_01_SOURCE_TYPE=file
+# CAM_01_SOURCE_URL=/home/me/videos/truck_gate.mp4
 ```
 
 ### `detector`
@@ -192,20 +210,22 @@ two thresholds is neither entering nor exiting, so the state does not flap.
 
 ```yaml
 source:
-  type: rtsp
-  url: ${CAM_01_URL}
+  type: "${CAM_01_SOURCE_TYPE:-file}"
+  url: "${CAM_01_SOURCE_URL:-data/samples/sample.mp4}"
 ```
 
 ```bash
-export CAM_01_URL='rtsp://user:pass@camera.local:554/stream1'
+export CAM_01_SOURCE_TYPE=rtsp
+export CAM_01_SOURCE_URL='rtsp://user:pass@camera.local:554/stream1'
 python -m industrial_vision.main --check-config
 ```
 
-Missing variables produce an error naming the variable and the field path,
-without printing the value:
+The same values can live in `.env`; both entrypoints load it automatically.
+Missing variables without a default produce an error naming the variable and
+the field path, without printing the value:
 
 ```
-environment variable 'CAM_01_URL' is not set (referenced at cameras[0].source.url)
+environment variable 'CAM_01_SOURCE_URL' is not set (referenced at cameras[0].source.url)
 ```
 
 ## Checking configuration

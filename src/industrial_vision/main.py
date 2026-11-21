@@ -9,6 +9,7 @@ from pathlib import Path
 
 import uvicorn
 
+from detection_core.env import load_env_file
 from industrial_vision import __version__
 from industrial_vision.config import ConfigError, load_configs
 from industrial_vision.core.logging import configure_logging
@@ -60,6 +61,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return a process exit code."""
     args = build_parser().parse_args(argv)
     configure_logging("INFO", json_output=True)
+    try:
+        load_env_file(Path(".env"))
+    except ValueError as exc:
+        LOGGER.error("Environment file error: %s", exc)
+        return 2
 
     try:
         app_config, cameras_config = load_configs(args.config_dir)

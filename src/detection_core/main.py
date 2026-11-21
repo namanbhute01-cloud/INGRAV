@@ -31,6 +31,7 @@ from detection_core.benchmark import (
     run_benchmark,
 )
 from detection_core.detection import BackendError, create_backend
+from detection_core.env import load_env_file
 from detection_core.pipeline import DetectionPipeline, PipelineConfig
 from detection_core.roi import interactive_edit, load_roi, save_roi
 from detection_core.types import ROIConfig
@@ -389,6 +390,11 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     logging.getLogger("ultralytics").setLevel(logging.WARNING)
+    try:
+        load_env_file(Path(".env"))
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     try:
         return int(args.func(args))
     except (

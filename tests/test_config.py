@@ -333,3 +333,45 @@ def test_load_cameras_config_direct(tmp_path: Path) -> None:
 )
 def test_mask_source(value: str | int | None, expected: str) -> None:
     assert mask_source(value) == expected
+
+
+def test_env_default_syntax_is_used_when_unset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("TEST_SOURCE_TYPE", raising=False)
+    monkeypatch.delenv("TEST_SOURCE_URL", raising=False)
+    cameras = BASE_CAMERAS.replace(
+        "      type: file\n      url: data/samples/sample.mp4",
+        '      type: "${TEST_SOURCE_TYPE:-webcam}"\n      url: "${TEST_SOURCE_URL:-0}"',
+    )
+    config_dir = write_config(tmp_path, cameras=cameras)
+    _, loaded = load_configs(config_dir)
+    assert loaded.cameras[0].source.type == "webcam"
+    assert loaded.cameras[0].source.url == "0"
+
+
+def test_env_default_syntax_is_overridden_by_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TEST_SOURCE_TYPE", "file")
+    monkeypatch.setenv("TEST_SOURCE_URL", "data/samples/sample.mp4")
+    cameras = BASE_CAMERAS.replace(
+        "      type: file\n      url: data/samples/sample.mp4",
+        '      type: "${TEST_SOURCE_TYPE:-webcam}"\n      url: "${TEST_SOURCE_URL:-0}"',
+    )
+    config_dir = write_config(tmp_path, cameras=cameras)
+    _, loaded = load_configs(config_dir)
+    assert loaded.cameras[0].source.type == "file"
+    assert loaded.cameras[0].source.url == "data/samples/sample.mp4"
+
+
+def test_project_camera_source_is_env_driven(monkeypatch: pytest.MonkeyPatch) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    monkeypatch.setenv("CAM_01_SOURCE_TYPE", "webcam")
+    monkeypatch.setenv("CAM_01_SOURCE_URL", "0")
+    monkeypatch.setenv("CAM_01_RTSP_TRANSPORT", "udp")
+    _, cameras = load_configs(repo_root / "config")
+    source = cameras.cameras[0].source
+    assert source.type == "webcam"
+    assert source.url == "0"
+    assert source.rtsp_transport == "udp"

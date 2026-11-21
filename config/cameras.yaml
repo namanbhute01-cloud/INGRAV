@@ -22,8 +22,9 @@ cameras:
   - id: CAM_01
     name: Main gate
     source:
-      type: file
-      url: data/samples/sample.mp4
+      type: "${CAM_01_SOURCE_TYPE:-file}"
+      url: "${CAM_01_SOURCE_URL:-data/samples/sample.mp4}"
+      rtsp_transport: "${CAM_01_RTSP_TRANSPORT:-tcp}"
       loop: true
       pace: realtime
       stall_timeout_s: 5

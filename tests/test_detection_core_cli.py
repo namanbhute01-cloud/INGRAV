@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import cv2
@@ -223,3 +224,29 @@ def test_preview_uses_env_source_and_backend(
     code = main(["preview", "--frames", "1", "--out", str(output)])
     assert code == 0
     assert list(output.glob("*.jpg"))
+
+
+def test_main_loads_dotenv_from_working_directory(
+    sample_clip: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    keys = ("DETECTION_SOURCE", "DETECTION_BACKEND", "CAM_01_SOURCE_URL")
+    saved = {key: os.environ.get(key) for key in keys}
+    for key in keys:
+        os.environ.pop(key, None)
+    try:
+        (tmp_path / ".env").write_text(
+            f"DETECTION_SOURCE={sample_clip}\nDETECTION_BACKEND=fake\n",
+            encoding="utf-8",
+        )
+        monkeypatch.chdir(tmp_path)
+        output = tmp_path / "dotenv_preview"
+        assert main(["preview", "--frames", "1", "--out", str(output)]) == 0
+        assert list(output.glob("*.jpg"))
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value

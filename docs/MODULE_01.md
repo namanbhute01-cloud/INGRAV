@@ -16,6 +16,7 @@ module tree maps file-for-file:
 ```
 src/detection_core/
 ├── main.py                 CLI: check / preview / benchmark / edit-roi
+├── env.py                  minimal .env loader shared with the app entrypoint
 ├── pipeline.py             crop → detect → map orchestration
 ├── types.py                ROIConfig, CropResult, Detection, DetectionResult
 ├── video/
@@ -104,17 +105,48 @@ flags always win:
 | `CAM_01_SOURCE_URL` | `data/samples/sample.mp4` | Source value: stream / file / index |
 | `CAM_01_RTSP_TRANSPORT` | `tcp` | RTSP transport: `tcp` \| `udp` |
 
-Example — run the Mirage backend on an RTSP feed with no CLI flags:
+Both entrypoints load `.env` from the working directory automatically, so the
+same file drives the web app and the Module 01 CLI. Shell-exported variables
+win over file values. Copy `.env.example` to `.env` once and edit the active
+source:
 
 ```bash
-export CAM_01_SOURCE_TYPE=rtsp
-export CAM_01_SOURCE_URL='rtsp://user:password@camera.local:554/stream1'
-export DETECTION_BACKEND=mirage
+cp .env.example .env
+```
+
+Webcam:
+
+```dotenv
+CAM_01_SOURCE_TYPE=webcam
+CAM_01_SOURCE_URL=0
+```
+
+RTSP / IP / CCTV camera:
+
+```dotenv
+CAM_01_SOURCE_TYPE=rtsp
+CAM_01_SOURCE_URL=rtsp://user:password@camera.local:554/stream1
+CAM_01_RTSP_TRANSPORT=tcp
+```
+
+Recorded video for detection or simulation:
+
+```dotenv
+CAM_01_SOURCE_TYPE=file
+CAM_01_SOURCE_URL=/home/me/videos/truck_gate.mp4
+```
+
+Then run without repeating the source:
+
+```bash
 python -m detection_core.main preview --frames 3 --out /tmp/module01-preview
 ```
 
-`.env.example` documents the same variables; copy it to `.env` and source it
-with `set -a; source .env; set +a` (the process does not auto-load `.env`).
+The Module 01 CLI reads `CAM_01_SOURCE_URL` (or the CLI-only
+`DETECTION_SOURCE`) and auto-detects whether the value is an RTSP URL, a
+webcam index/device or a file. The web app also reads
+`CAM_01_SOURCE_TYPE`; keep the type and value consistent. CLI flags always
+override `.env`.
 
 ## Commands
 

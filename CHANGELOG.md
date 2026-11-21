@@ -64,6 +64,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   simulation, webcam).
 - `docs/BENCHMARKS.md` created with the measured Module 01 numbers (synthetic
   clip and licensed stills benchmark runs).
+- Minimal `.env` loader used by both entrypoints; `.env` is read from the
+  working directory, shell exports win, and missing files are not an error.
+- `${NAME:-default}` YAML substitution, so the committed `cameras.yaml` works
+  without a `.env` while still allowing any `rtsp`, `file` or `webcam` source.
+- `CAM_01_SOURCE_TYPE`, `CAM_01_SOURCE_URL` and `CAM_01_RTSP_TRANSPORT` now
+  drive `config/cameras.yaml` directly; one `.env` file selects the feed.
+- Verified YOLO detection end-to-end on the local webcam and on a recorded
+  video through the Module 01 CLI.
 
 ### Changed
 - Shipped web port is `8010` (architecture example used `8000`, which is often
