@@ -101,6 +101,24 @@ and crops, coordinate mapping, fail-soft reporting) works and to start the
 backend comparison once owner-supplied representative footage with annotations
 arrives.
 
+## Live application path (S3)
+
+The web application consumes Module 01 backends directly. The engine builds one
+backend per camera through a backend factory and the live worker runs it on the
+padded ROI crop through the shared pipeline, sampled at `sampling.sample_fps`.
+
+Measured live on the development laptop (webcam source, `/dev/video0`) through
+the engine's worker:
+
+- Mirage cold start plus first inference through the full crop path:
+  ≈ 40 s.
+- Mirage warm inference p50: ≈ 14–17 s; ≈ 0.05–0.07 mean FPS — realtime overlay is
+  not achievable on this hardware with the current backend.
+
+The same live path on the bundled recorded clip (`data/samples/sample.mp4`)
+reached `running` with backend `mirage`. YOLO remains selectable through
+`DETECTION_BACKEND=yolo` for comparison.
+
 ## Reproduce
 
 ```bash

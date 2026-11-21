@@ -1,18 +1,19 @@
-"""Versioned SQLite persistence for per-camera ROI configurations.
+"""Versioned SQLite persistence for per-camera ROI and monitoring policies.
 
-Only this module touches the ``roi_configs`` table directly.  The store keeps
-one SQLite connection guarded by a re-entrant lock, so concurrent HTTP requests
-serialise cleanly and a saved ROI is visible to the next reader.  Writes are
-small and infrequent; the S4 event writer thread will use the same database
-but a separate connection.
+Only this module touches the ``roi_configs`` and ``monitor_configs`` tables
+directly.  The store keeps one SQLite connection guarded by a re-entrant lock,
+so concurrent HTTP requests serialise cleanly and a saved configuration is
+visible to the next reader.  Writes are small and infrequent; the S4 event
+writer thread will use the same database but a separate connection.
 
-Every save appends a new version and marks exactly one row active.  The
+Every ROI save appends a new version and marks exactly one row active.  The
 normalised ROI is stored as fractions of the frame; pixel columns are audit
-metadata only.
+metadata only.  The monitoring policy is a single current row per camera.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import threading
@@ -20,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from industrial_vision.detection.settings import MonitorConfig
 from industrial_vision.roi.roi_config import ROIConfig
 
 LOGGER = logging.getLogger(__name__)
@@ -52,6 +54,13 @@ CREATE TABLE IF NOT EXISTS roi_configs (
 
 CREATE INDEX IF NOT EXISTS idx_roi_camera_active
   ON roi_configs(camera_id, is_active);
+
+CREATE TABLE IF NOT EXISTS monitor_configs (
+  camera_id TEXT PRIMARY KEY REFERENCES cameras(camera_id),
+  classes_json TEXT NOT NULL,
+  conf REAL NOT NULL,
+  updated_at TEXT NOT NULL
+);
 """
 
 _SELECT_ACTIVE = """
@@ -223,6 +232,77 @@ class ROIStore:
                 return state
             roi = state.roi.model_copy(update={"enabled": enabled})
             return self._save_locked(camera_id, roi, frame_w, frame_h)
+
+    # -- monitoring policy --------------------------------------------
+    def get_monitor(self, camera_id: str) -> MonitorConfig | None:
+        """Return the saved monitoring policy, or ``None`` when unset."""
+        with self._lock:
+            connection = self._require_connection()
+            try:
+                row = connection.execute(
+                    "SELECT classes_json, conf FROM monitor_configs WHERE camera_id = ?",
+                    (camera_id,),
+                ).fetchone()
+            except sqlite3.Error as exc:
+                raise ROIStoreError(
+                    f"cannot read monitoring policy for {camera_id}: {exc}"
+                ) from exc
+            if row is None:
+                return None
+            try:
+                return MonitorConfig(classes=json.loads(row["classes_json"]), conf=row["conf"])
+            except (TypeError, ValueError) as exc:
+                raise ROIStoreError(f"stored monitoring policy for {camera_id} is invalid") from exc
+
+    def save_monitor(self, camera_id: str, monitor: MonitorConfig) -> MonitorConfig:
+        """Insert or replace the current monitoring policy for a camera."""
+        with self._lock:
+            connection = self._require_connection()
+            created_at = _utc_now_iso()
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                try:
+                    connection.execute(
+                        """
+                        INSERT OR IGNORE INTO cameras
+                          (camera_id, name, source_masked, created_at)
+                        VALUES (?, '', '', ?)
+                        """,
+                        (camera_id, created_at),
+                    )
+                    connection.execute(
+                        """
+                        INSERT INTO monitor_configs
+                          (camera_id, classes_json, conf, updated_at)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(camera_id) DO UPDATE SET
+                          classes_json = excluded.classes_json,
+                          conf = excluded.conf,
+                          updated_at = excluded.updated_at
+                        """,
+                        (
+                            camera_id,
+                            json.dumps(monitor.classes, separators=(",", ":")),
+                            monitor.conf,
+                            created_at,
+                        ),
+                    )
+                    connection.execute("COMMIT")
+                except BaseException:
+                    connection.execute("ROLLBACK")
+                    raise
+            except sqlite3.Error as exc:
+                raise ROIStoreError(
+                    f"cannot save monitoring policy for {camera_id}: {exc}"
+                ) from exc
+
+        LOGGER.info(
+            "Monitoring policy saved: camera=%s classes=%s conf=%.2f",
+            camera_id,
+            ",".join(monitor.classes) if monitor.classes else "<all>",
+            monitor.conf,
+        )
+        return monitor
 
     # -- internals -----------------------------------------------------
     def _require_connection(self) -> sqlite3.Connection:

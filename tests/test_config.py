@@ -85,7 +85,9 @@ def test_project_config_is_valid() -> None:
     camera = cameras.cameras[0]
     assert camera.id == "CAM_01"
     assert camera.source.type == "file"
-    assert camera.detector.classes == ["truck"]
+    assert camera.detector.backend == "mirage"
+    assert camera.detector.classes == ["truck", "bus", "car"]
+    assert camera.detector.conf == pytest.approx(0.10)
     assert camera.default_roi.w == pytest.approx(0.40)
 
 

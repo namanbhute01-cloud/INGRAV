@@ -29,11 +29,12 @@ cameras:
       pace: realtime
       stall_timeout_s: 5
     detector:
-      model: models/yolo26n.pt
-      device: auto
+      backend: "${DETECTION_BACKEND:-mirage}"
+      model: "${DETECTION_MODEL:-models/yolo26n.pt}"
+      device: "${DETECTION_DEVICE:-auto}"
       tracker_cfg: config/bytetrack_v01.yaml
-      classes: [truck]
-      conf: 0.35
+      classes: "${DETECTION_CLASSES:-truck,bus,car}"
+      conf: "${DETECTION_CONF:-0.10}"
       imgsz_min: 320
       imgsz_max: 960
     sampling:

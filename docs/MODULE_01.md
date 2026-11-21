@@ -70,6 +70,19 @@ class DetectionBackend(ABC):
 - Backend failures are typed (`BackendUnavailableError`, `BackendError`) and
   the benchmark records them instead of aborting the whole comparison.
 
+## Live application integration
+
+The web application does not reimplement the crop → detect → map path. It
+selects a backend through the factory (`create_backend`) using the
+`detector.backend` key of `cameras.yaml` and runs it through the shared
+`DetectionPipeline` inside the async live worker, so the preview, the operator
+monitoring policy and the benchmark all observe the same crop and coordinate
+rules.
+
+The operator's monitored classes and confidence floor are applied by the
+application after the backend returns detections; the backend itself may keep
+open-vocabulary labels when it receives an empty class list.
+
 ## Install
 
 ```bash

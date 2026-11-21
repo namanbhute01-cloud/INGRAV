@@ -11,14 +11,19 @@ import cv2
 import numpy as np
 import pytest
 
+from detection_core.detection.base import DetectionBackend
+from detection_core.detection.fake import FakeBackend
+from detection_core.types import Detection, FrameImage
 from industrial_vision.config import (
     AppConfig,
     CameraConfig,
     CamerasConfig,
+    DetectorConfig,
     LoggingConfig,
     SourceConfig,
     WebConfig,
 )
+from industrial_vision.core.types import PRect
 from industrial_vision.engine import VisionEngine
 from industrial_vision.roi.roi_config import ROIConfig
 from industrial_vision.web.app import create_app
@@ -40,6 +45,8 @@ def make_engine(
     preview_fps: int = 10,
     loop: bool = True,
     pace: str = "realtime",
+    backend_factory: Callable[[CameraConfig], DetectionBackend] | None = None,
+    detector_backend: str = "none",
 ) -> VisionEngine:
     app_config = AppConfig(
         timezone="UTC",
@@ -51,9 +58,16 @@ def make_engine(
         id="CAM_01",
         name="Test gate",
         source=SourceConfig(type="file", url=source_url, loop=loop, pace=pace),
+        detector=DetectorConfig(
+            backend=detector_backend, classes=["truck", "bus", "car"], conf=0.35
+        ),
         default_roi=ROIConfig(x=0.25, y=0.25, w=0.5, h=0.5, pad_pct=0.1),
     )
-    return VisionEngine(app_config, CamerasConfig(cameras=[camera]))
+    return VisionEngine(
+        app_config,
+        CamerasConfig(cameras=[camera]),
+        backend_factory=backend_factory,
+    )
 
 
 def wait_for(predicate: Callable[[], bool], timeout_s: float = 3.0) -> bool:
@@ -108,7 +122,7 @@ def test_preview_page_and_frame_api(sample_clip: Path) -> None:
 
         health = client.get("/api/health").json()
         assert health["status"] == "ok"
-        assert health["stage"] == "S2"
+        assert health["stage"] == "S3"
         assert health["detector"]["available"] is False
         camera_health = health["cameras"]["CAM_01"]
         assert camera_health["connected"] is True
@@ -164,6 +178,120 @@ def test_preview_overlay_can_be_disabled(sample_clip: Path) -> None:
         assert not np.array_equal(annotated, raw)
     finally:
         engine.stop()
+
+
+def _fake_backend_script(image: FrameImage, call_number: int) -> list[Detection]:
+    del call_number
+    height, width = image.shape[:2]
+    return [
+        Detection(
+            box=PRect(0, 0, int(width), int(height)),
+            conf=0.9,
+            class_name="truck",
+        )
+    ]
+
+
+def test_live_detection_runs_fake_backend_on_sample_clip(sample_clip: Path) -> None:
+    engine = make_engine(
+        str(sample_clip),
+        backend_factory=lambda _camera: FakeBackend(script=_fake_backend_script),
+        detector_backend="fake",
+    )
+    engine.start()
+    try:
+        state = None
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            candidate = engine.detection_state("CAM_01")
+            if candidate.status == "running" and candidate.detections:
+                state = candidate
+                break
+            time.sleep(0.05)
+        assert state is not None, "live detection worker never produced a result"
+
+        assert state.backend == "fake"
+        assert state.error is None
+        assert state.imgsz is not None
+        assert state.latency_ms is not None and state.latency_ms >= 0.0
+        assert state.crop_box is not None
+        assert state.frame_seq is not None
+        assert state.detections[0].detection.class_name == "truck"
+        assert state.detections[0].detection.conf == pytest.approx(0.9)
+        assert state.detections[0].track_id >= 1
+
+        health = engine.health()
+        assert health["stage"] == "S3"
+        assert health["detector"]["available"] is True
+        assert "fake" in health["detector"]["backends"]
+        assert health["detection"]["CAM_01"]["status"] == "running"
+
+        cameras = engine.camera_list()
+        assert cameras[0]["detection"] == "running"
+        assert cameras[0]["monitor"]["classes"] == ["truck", "bus", "car"]
+        assert cameras[0]["roi"]["x"] == 0.25
+    finally:
+        engine.stop()
+
+
+def test_engine_preview_draws_live_detection_boxes(sample_clip: Path) -> None:
+    engine = make_engine(
+        str(sample_clip),
+        preview_width=160,
+        backend_factory=lambda _camera: FakeBackend(script=_fake_backend_script),
+        detector_backend="fake",
+    )
+    engine.start()
+    try:
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            state = engine.detection_state("CAM_01")
+            if state.status == "running" and state.detections:
+                break
+            time.sleep(0.05)
+        state = engine.detection_state("CAM_01")
+        assert state.status == "running" and state.detections
+
+        packet = engine.latest_packet("CAM_01")
+        assert packet is not None
+        preview = engine.preview_jpeg("CAM_01", packet, overlay=True)
+        annotated = cv2.imdecode(np.frombuffer(preview, dtype=np.uint8), cv2.IMREAD_COLOR)
+        assert annotated is not None
+        assert annotated.shape == (120, 160, 3)
+
+        # The detection box (solid vehicle colour) must reach the preview pixels.
+        blue = np.array([255, 0, 0], dtype=np.int16)
+        distance = np.abs(annotated.astype(np.int16) - blue).max(axis=2)
+        assert bool((distance <= 150).any())
+    finally:
+        engine.stop()
+
+
+def test_monitor_endpoint_roundtrips_classes_and_conf(sample_clip: Path) -> None:
+    engine = make_engine(str(sample_clip))
+    with TestClient(create_app(engine)) as client:
+        response = client.get("/api/cameras/CAM_01/monitor")
+        assert response.status_code == 200
+        assert response.json()["camera_id"] == "CAM_01"
+        assert response.json()["monitor"]["classes"] == ["truck", "bus", "car"]
+        assert response.json()["monitor"]["conf"] == pytest.approx(0.35)
+
+        updated = client.put(
+            "/api/cameras/CAM_01/monitor",
+            json={"classes": ["truck", "bus", "car"], "conf": 0.2},
+        )
+        assert updated.status_code == 200
+        assert updated.json()["monitor"]["classes"] == ["truck", "bus", "car"]
+        assert updated.json()["monitor"]["conf"] == pytest.approx(0.2)
+
+        saved = client.get("/api/cameras/CAM_01/monitor")
+        assert saved.json()["monitor"]["classes"] == ["truck", "bus", "car"]
+        assert saved.json()["monitor"]["conf"] == pytest.approx(0.2)
+
+        invalid = client.put(
+            "/api/cameras/CAM_01/monitor", json={"classes": ["truck"], "conf": 9.0}
+        )
+        assert invalid.status_code == 422
 
 
 def test_roi_editor_assets_are_served(sample_clip: Path) -> None:

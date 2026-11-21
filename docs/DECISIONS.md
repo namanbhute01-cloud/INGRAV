@@ -252,3 +252,50 @@ angle, night performance or target hardware.
 - The synthetic clip validates plumbing. It is not accuracy evidence, and no
   speed or night-performance claim is made for the target machine until the
   owner supplies clips and hardware facts.
+
+## D-021 — Mirage is the live S3 backend; tracking and monitoring are app layers
+
+**Status:** accepted (S3 integration)
+
+The web application now treats the detection backend as a per-camera runtime
+switch instead of baking YOLO into the preview loop:
+
+- `VisionEngine` builds one backend per camera through an injected factory and
+  hands it to the async `LiveDetectionWorker`.
+- The worker reuses the Module 01 `DetectionPipeline`, so only the padded ROI
+  crop (plus padding) ever reaches the backend and boxes are mapped back to
+  full-frame pixels before publication.
+- Sampling follows `sampling.sample_fps`; inference latency is measured on the
+  crop only; the preview stream stays responsive because inference runs on a
+  single worker thread.
+
+Mirage was selected as the live backend because Module 01 measured it on the
+same frames as YOLO with an open-vocabulary object list, while YOLO remained
+the fixed-class baseline for comparison. This supersedes the "no winner is
+assumed" stance of D-019 only for the live preview path; the honest-accuracy
+caveat is unchanged and no accuracy claim is made without annotated owner
+footage.
+
+Because Mirage has no built-in tracker, the live overlay uses a small IoU tracker
+with stable ids; it resets on ROI version change, monitoring-policy change or
+disarm.
+
+The operator can edit the monitored classes and the minimum confidence through
+`GET/PUT /api/cameras/{camera_id}/monitor`; the worker applies it live. An empty
+class list means "monitor all objects".
+
+## D-022 — Live performance and deployment limits recorded for S3
+
+**Status:** accepted (S3 integration)
+
+Live S3 runs on the development laptop reported:
+
+- Webcam + Mirage, first inference after cold start ≈ 40 s, warm p50 ≈ 14–17 s
+  per inference (≈ 0.05–0.07 FPS) — far below realtime.
+- Recorded clip (`data/samples/sample.mp4`) through the engine reached
+  `running` status with backend `mirage` after the first inference.
+
+These numbers confirm the S3 gate "live boxes appear only inside the padded
+crop" is plumbed end to end, but also confirm that a 15 s-per-frame backend
+cannot deliver real-time overlays; the operator UI keeps showing boxes for the
+last accepted inference until the next sample completes.

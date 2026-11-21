@@ -72,6 +72,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   drive `config/cameras.yaml` directly; one `.env` file selects the feed.
 - Verified YOLO detection end-to-end on the local webcam and on a recorded
   video through the Module 01 CLI.
+- S3 live web detection path: the engine builds one detection backend per
+  camera through the injected backend factory and
+  `industrial_vision.detection.live.LiveDetectionWorker` runs it on the padded
+  ROI crop through the shared `DetectionPipeline`, sampled at
+  `sampling.sample_fps`, publishing an immutable `LiveDetectionState`.
+- Live detection reporting and overlay: `/api/health` and `/api/cameras` expose
+  backend, status, latency, `imgsz`, crop box, frame sequence and tracked
+  detections; the MJPEG preview draws tracked boxes with class and confidence.
+- Operator monitoring policy: `GET/PUT /api/cameras/{camera_id}/monitor` plus
+  the detection panel controls for monitored classes and minimum confidence,
+  applied live to the worker and persisted through the ROI store.
+- Small IoU tracker (`industrial_vision/detection/tracker.py`) that keeps stable
+  ids across Mirage detections; resets on ROI version change, monitor change or
+  disarm.
+- Live-path tests: scripted `FakeBackend` through the pipeline, IoU tracker
+  identity, monitor filter, preview box drawing and monitor API round-trip.
 
 ### Changed
 - Shipped web port is `8010` (architecture example used `8000`, which is often
@@ -90,6 +106,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `open_source(...)` can be used safely in a `with` block.
 - Mypy override for optional runtime stubs (`psutil`, `cactus`, `ultralytics`);
   coverage now includes `detection_core`.
+- Detection stage moved from S2 to S3: `VisionEngine.STAGE` is `S3`, the health
+  payload reports live detector status and the camera list reports detection
+  state instead of the S2 placeholder.
+- `DetectorConfig` gained a `backend` field (`none` | `mirage` | `yolo` | `fake`);
+  the shipped `cameras.yaml` selects `${DETECTION_BACKEND:-mirage}` and defaults
+  the monitoring classes to `truck,bus,car` at confidence `0.10`.
+- `.env.example` and the local `.env` now select the Mirage backend with a `0.10`
+  confidence floor; YOLO remains selectable for comparison.
+
+### Fixed
+- (none)
 
 ### Deprecated
 - (none)

@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from industrial_vision.detection.settings import MonitorConfig
 from industrial_vision.engine import VisionEngine
 from industrial_vision.roi.roi_config import ROIConfig
 from industrial_vision.roi.roi_store import ROIState, ROIStoreError
@@ -147,3 +148,44 @@ def _set_armed(request: Request, camera_id: str, enabled: bool) -> JSONResponse:
     except ROIStoreError as exc:
         raise _store_failure(camera_id, exc) from exc
     return JSONResponse(content=_roi_payload(engine, camera_id, state))
+
+
+@router.get("/api/cameras/{camera_id}/monitor")
+def get_monitor(request: Request, camera_id: CameraId) -> JSONResponse:
+    """Return the monitored classes and score floor for a camera."""
+    engine = _engine(request)
+    _require_camera(engine, camera_id)
+    monitor = engine.monitor(camera_id)
+    return JSONResponse(
+        content={"camera_id": camera_id, "monitor": monitor.model_dump(mode="json")},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.put("/api/cameras/{camera_id}/monitor")
+def put_monitor(
+    request: Request,
+    camera_id: CameraId,
+    monitor: MonitorConfig,
+) -> JSONResponse:
+    """Validate and hot-apply the monitored classes and score floor."""
+    engine = _engine(request)
+    _require_camera(engine, camera_id)
+    try:
+        saved = engine.set_monitor(camera_id, monitor)
+    except ROIStoreError as exc:
+        raise _store_failure(camera_id, exc) from exc
+    return JSONResponse(
+        content={"camera_id": camera_id, "monitor": saved.model_dump(mode="json")},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/api/cameras/{camera_id}/detections")
+def get_detections(request: Request, camera_id: CameraId) -> JSONResponse:
+    """Return the newest live detection snapshot for a camera."""
+    engine = _engine(request)
+    _require_camera(engine, camera_id)
+    payload = engine.detection_state(camera_id).to_dict()
+    payload["camera_id"] = camera_id
+    return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})

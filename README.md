@@ -63,11 +63,17 @@ bind to `0.0.0.0` and use the machine's LAN address.
 
 ## The detector is optional
 
-Ultralytics + PyTorch are not needed for S0–S2. Install them when starting S3:
+S0–S2 run without any backend. Starting with the S3 live detection stage the app
+needs one backend:
 
 ```bash
-pip install -e ".[detect]"
+pip install -e ".[mirage]"   # Cactus Mirage — open-vocabulary, default live backend
+pip install -e ".[detect]"   # Ultralytics YOLO26n — fixed classes, kept for comparison
 ```
+
+`DETECTION_BACKEND` in `.env` (or the `backend` key in `config/cameras.yaml`)
+selects the live backend; the shipped default is `mirage`. YOLO stays selectable
+for backend comparison while Mirage is the primary live backend.
 
 ## Module 01 — Universal Detection Core
 
@@ -112,6 +118,16 @@ Full design, commands, annotation format and limitations:
 - Connection state, source resolution and FPS, frame age, reconnect count and
   skipped-frame count.
 - The ROI persists across restarts and survives concurrent PUTs.
+
+## What the live preview shows (S3)
+
+- Tracked detection boxes (stable track ids) drawn on the MJPEG preview, with
+  class name and confidence, for objects inside the padded ROI crop.
+- Operator controls for the monitored classes and the minimum confidence
+  (`GET/PUT /api/cameras/{camera_id}/monitor`), plus the existing ROI editor and
+  arm/disarm controls.
+- Inference runs only on the padded crop; the full frame is never sent to the
+  backend.
 
 ## Choose a camera or video source
 

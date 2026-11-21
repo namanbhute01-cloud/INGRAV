@@ -143,13 +143,42 @@ CAM_01_SOURCE_URL=0
 
 | Key | Default | Validation |
 |---|---|---|
+| `backend` | `none` | `none` \| `mirage` \| `yolo` \| `fake`. Only non-`none` backends start a live worker. |
 | `model` | `models/yolo26n.pt` | Non-empty. |
 | `device` | `auto` | Passed to Ultralytics; `auto` means CUDA if available, else CPU. |
 | `tracker_cfg` | `config/bytetrack_v01.yaml` | Always passed explicitly to `track()`. |
-| `classes` | `[truck]` | Names resolved via `model.names`; non-empty, unique. |
-| `conf` | `0.35` | Strictly between 0 and 1. |
+| `classes` | `[truck]` (shipped default `[truck, bus, car]`) | Names resolved via `model.names`; non-empty, unique. |
+| `conf` | `0.35` (shipped default `0.10`) | Strictly between 0 and 1. |
 | `imgsz_min` | `320` | Multiple of 32; ≤ `imgsz_max`. |
 | `imgsz_max` | `960` | Multiple of 32. |
+
+`backend` selects the live detector used by the web engine
+(`none` disables the live path, `mirage` / `yolo` / `fake` build through Module
+01). The shipped `cameras.yaml` reads the selection and the monitoring defaults
+from the environment:
+
+```yaml
+detector:
+  backend: "${DETECTION_BACKEND:-mirage}"
+  model: "${DETECTION_MODEL:-models/yolo26n.pt}"
+  device: "${DETECTION_DEVICE:-auto}"
+  tracker_cfg: config/bytetrack_v01.yaml
+  classes: "${DETECTION_CLASSES:-truck,bus,car}"
+  conf: "${DETECTION_CONF:-0.10}"
+  imgsz_min: 320
+  imgsz_max: 960
+```
+
+The operator-facing **monitoring policy** — the classes that should be
+watched and the minimum detection score — is a per-camera setting edited
+through the web UI or API:
+
+- `GET /api/cameras/{camera_id}/monitor` — current policy.
+- `PUT /api/cameras/{camera_id}/monitor` — body `{"classes": ["truck"], "conf": 0.25}`.
+  Classes are open-vocabulary labels; an empty list means "monitor all objects".
+
+The policy is applied live to the detection worker; changing it never restarts
+the worker and never triggers a tracker reset by itself.
 
 `imgsz` is recomputed from the padded crop with
 `clamp(ceil32(max(crop_w, crop_h)), imgsz_min, imgsz_max)`.

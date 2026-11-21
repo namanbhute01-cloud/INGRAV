@@ -163,6 +163,10 @@ class DetectorConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    backend: Literal["none", "mirage", "yolo", "fake"] = Field(
+        default="none",
+        description="Live detection backend; config/cameras.yaml defaults to Mirage",
+    )
     model: str = Field(default="models/yolo26n.pt", min_length=1)
     device: str = Field(default="auto", min_length=1)
     tracker_cfg: str = Field(default="config/bytetrack_v01.yaml", min_length=1)
@@ -170,6 +174,13 @@ class DetectorConfig(BaseModel):
     conf: float = Field(default=0.35, gt=0.0, lt=1.0)
     imgsz_min: int = Field(default=320, ge=32)
     imgsz_max: int = Field(default=960, ge=32)
+
+    @field_validator("classes", mode="before")
+    @classmethod
+    def _split_classes(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
 
     @field_validator("classes")
     @classmethod

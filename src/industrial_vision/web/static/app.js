@@ -221,6 +221,47 @@ function updateCameraDetails() {
   const camera = selectedCamera();
   if (!camera) return;
   setText("source", camera.source);
+  updateDetectionPanel(camera);
+}
+
+function updateDetectionPanel(camera) {
+  const status = camera.detection ? camera.detection.status : "unknown";
+  setText("detection-status", status || "unknown");
+  $("detection-status").classList.toggle(
+    "active",
+    status === "running" || status === "loading",
+  );
+  setText("detection-note", camera.detection_note || "Waiting for detection.");
+
+  const tracked = (camera.detection && camera.detection.detections) || [];
+  setText("tracked-count", String(tracked.length));
+
+  const list = $("detection-list");
+  const empty = $("detection-empty");
+  const detections = Array.isArray(tracked) ? tracked : [];
+  if (!detections.length) {
+    list.hidden = true;
+    empty.hidden = false;
+    setText("detection-empty-text", status === "error" ? "Detection failed." : "No live detections yet.");
+    return;
+  }
+  list.hidden = false;
+  empty.hidden = true;
+  list.replaceChildren();
+  for (const item of detections) {
+    const li = document.createElement("li");
+    li.className = "detection-item";
+    const box = Array.isArray(item.box) ? item.box : [];
+    li.innerHTML = `<span class="track">#${item.track_id ?? "?"}</span> <span class="cls">${item.class_name || "—"} · ${(item.conf ?? 0).toFixed(2)}</span>` +
+      `<span class="meta">${box.length ? `x ${Number(box[0]).toFixed(0)}-${Number(box[2]).toFixed(0)} · y ${Number(box[1]).toFixed(0)}-${Number(box[3]).toFixed(0)}` : ""}</span>`;
+    list.appendChild(li);
+  }
+
+  const monitor = camera.monitor;
+  setInputValue("monitor-classes", Array.isArray(monitor && monitor.classes) ? monitor.classes.join(", ") : "");
+  const conf = monitor && typeof monitor.conf === "number" ? monitor.conf : 0.1;
+  setInputValue("monitor-conf", String(conf));
+  setText("monitor-conf-value", String(conf.toFixed(2)));
 }
 
 function updateRoiMetrics() {
@@ -284,7 +325,7 @@ function updateHealth(health) {
   setText("engine-version", health.version || "—");
   setText("uptime", formatDuration(health.uptime_s || 0));
   setText("last-update", new Date().toLocaleTimeString());
-  setText("stage-badge", `Stage ${health.stage || "S2"}`);
+  setText("stage-badge", `Stage ${health.stage || "S3"}`);
   setText("engine-status", health.status || "unknown");
   $("engine-status").classList.toggle("active", health.status === "ok");
 }
@@ -849,6 +890,42 @@ async function toggleArm() {
     renderRoi();
   }
 }
+
+/* -------------------------------------------------------- monitoring */
+
+async function saveMonitoring() {
+  const camera = selectedCamera();
+  if (!camera || !camera.id) return;
+  const classesText = $("monitor-classes").value;
+  const classes = classesText
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const conf = Number($("monitor-conf").value);
+  const safeConf = Number.isFinite(conf) ? Math.min(1, Math.max(0, conf)) : 0.1;
+  if (classes.length === 0) {
+    $("monitor-classes").classList.add("error");
+    return;
+  }
+  try {
+    await requestJson(`/api/cameras/${encodeURIComponent(camera.id)}/monitor`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ classes, conf: safeConf }),
+    });
+    showRoiMessage(`Monitoring set to ${classes.join(", ")}.`, "success");
+    await refresh();
+  } catch (error) {
+    showRoiMessage(String(error.message || error), "error");
+  } finally {
+    $("monitor-classes").classList.remove("error");
+  }
+}
+
+$("monitor-save").addEventListener("click", saveMonitoring);
+$("monitor-classes").addEventListener("input", (event) => {
+  event.currentTarget.classList.toggle("error", !event.currentTarget.value.trim());
+});
 
 /* --------------------------------------------------------------- poll */
 

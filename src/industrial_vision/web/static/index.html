@@ -18,7 +18,7 @@
           </div>
         </div>
         <div class="topbar-right">
-          <span class="badge" id="stage-badge">Stage S2</span>
+          <span class="badge" id="stage-badge">Stage S3</span>
           <span class="clock" id="clock">--:--:--</span>
         </div>
       </header>
@@ -63,6 +63,10 @@
             <div class="metric">
               <span class="metric-label">Frame age</span>
               <span class="metric-value" id="frame-age">—</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Tracked objects</span>
+              <span class="metric-value" id="tracked-count">0</span>
             </div>
             <div class="metric">
               <span class="metric-label">Reconnects</span>
@@ -147,14 +151,43 @@
 
           <section class="panel">
             <div class="panel-head">
+              <h2>Live Detection</h2>
+              <span class="tag" id="detection-status">idle</span>
+            </div>
+            <p class="muted" id="detection-note">
+              Waiting for a detector backend on the configured device.
+            </p>
+            <div class="roi-actions">
+              <button type="button" class="button" id="monitor-save">Save monitoring</button>
+            </div>
+            <div class="roi-fields">
+              <label class="field span2">
+                <span>Monitored classes</span>
+                <input id="monitor-classes" type="text" autocomplete="off" />
+                <small class="hint">Comma-separated open-vocabulary labels; empty means all objects.</small>
+              </label>
+              <label class="field">
+                <span>Min score <output id="monitor-conf-value">0.10</output></span>
+                <input id="monitor-conf" type="number" min="0" max="1" step="0.01" />
+              </label>
+            </div>
+            <div class="empty-state" id="detection-empty">
+              <span class="empty-icon" aria-hidden="true">◎</span>
+              <p id="detection-empty-text">No live detections yet.</p>
+            </div>
+            <ul class="detection-list" id="detection-list" hidden></ul>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
               <h2>Pipeline</h2>
-              <span class="tag" id="pipeline-tag">2 / 6</span>
+              <span class="tag" id="pipeline-tag">3 / 6</span>
             </div>
             <ol class="pipeline">
               <li class="done"><span>Scaffold &amp; config</span><em>S0</em></li>
               <li class="done"><span>Camera viewer</span><em>S1</em></li>
-              <li class="active"><span>ROI editor</span><em>S2</em></li>
-              <li><span>Vehicle detection</span><em>S3</em></li>
+              <li class="done"><span>ROI editor</span><em>S2</em></li>
+              <li class="active"><span>Vehicle detection</span><em>S3</em></li>
               <li><span>Events &amp; evidence</span><em>S4</em></li>
               <li><span>Plate recognition</span><em>S5</em></li>
             </ol>
@@ -189,7 +222,7 @@
 
       <footer class="footer">
         <span>V0.1 · ROI-restricted inference · CPU-first</span>
-        <span>Detection and plate reading are not enabled at this stage.</span>
+        <span>Detection runs on the padded ROI crop; plates remain out of scope.</span>
       </footer>
     </div>
 
