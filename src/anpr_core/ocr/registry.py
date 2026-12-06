@@ -7,11 +7,15 @@ from collections.abc import Callable
 from anpr_core.errors import UnknownBackendError
 from anpr_core.ocr.base import PlateOcr
 from anpr_core.ocr.fake import FakePlateOcr
+from anpr_core.ocr.fast_plate import FastPlateOcr
+from anpr_core.ocr.rapidocr import RapidOcrEngine
 
 OcrFactory = Callable[..., PlateOcr]
 
 _FACTORIES: dict[str, OcrFactory] = {
     "fake": FakePlateOcr,
+    "fast_plate_ocr": FastPlateOcr,
+    "rapidocr": RapidOcrEngine,
 }
 
 

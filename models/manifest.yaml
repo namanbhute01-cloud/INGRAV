@@ -61,12 +61,13 @@ models:
     backend: fast_plate_ocr
     file: null
     sha256: null
-    version: "cct-xs-v2-global-model"
+    version: "cct-xs-v2-global-model (fast-plate-ocr 1.1.0)"
     licence: "MIT (code); model card licence to be recorded before default"
     source: "https://github.com/ankandrew/fast-plate-ocr"
     trained_on: "global plate crops (see model card)"
-    input: { height: 64 }
+    input: { height: 64, width: 128, colour: RGB }
     eval_report: null
+    conformance_report: docs/reports/eval_anpr_ocr_2026-12-06.md
     status: candidate
     required: false
 
@@ -75,11 +76,12 @@ models:
     backend: rapidocr
     file: null
     sha256: null
-    version: "1.4.4"
+    version: "1.4.4 (rapidocr-onnxruntime)"
     licence: "Apache-2.0"
     source: "https://github.com/RapidAI/RapidOCR"
     trained_on: "general scene text (not plate-specific)"
     input: { height: 48 }
     eval_report: null
+    conformance_report: docs/reports/eval_anpr_ocr_2026-12-06.md
     status: candidate
     required: false

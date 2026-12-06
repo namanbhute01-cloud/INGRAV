@@ -30,6 +30,8 @@ mirage = ["cactus-compute==4.2.6"]
 # ONNX plate detector/OCR candidates from the fast-alpr ecosystem: CPU-only,
 # no PyTorch.  Weights are downloaded by the runtime and never committed.
 anpr-fast = ["fast-alpr==0.4.0", "fast-plate-ocr==1.1.0"]
+# General scene-text OCR comparison candidate (Apache-2.0).  Not plate-specific.
+anpr-rapid = ["rapidocr-onnxruntime==1.4.4"]
 # Module 01 comparison installs both backends.
 detection-core = ["ultralytics==8.4.211", "cactus-compute==4.2.6"]
 dev = [
@@ -106,5 +108,5 @@ show_error_codes = true
 pretty = true
 
 [[tool.mypy.overrides]]
-module = ["psutil", "cactus", "ultralytics", "ultralytics.*"]
+module = ["psutil", "cactus", "ultralytics", "ultralytics.*", "rapidocr_onnxruntime"]
 ignore_missing_imports = true

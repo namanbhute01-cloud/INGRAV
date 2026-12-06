@@ -92,13 +92,13 @@ def test_fake_ocr_validation() -> None:
 def test_registries_and_typed_errors() -> None:
     detectors = available_plate_detectors()
     assert {"fake", "fast_alpr", "mirage"} <= set(detectors)
-    assert "fake" in available_plate_ocr()
+    assert {"fake", "fast_plate_ocr", "rapidocr"} <= set(available_plate_ocr())
     assert isinstance(create_plate_detector("fake"), FakePlateDetector)
     assert isinstance(create_plate_ocr("fake", text="DL1CAB1234"), FakePlateOcr)
 
     with pytest.raises(UnknownBackendError, match="available: fake, fast_alpr, mirage"):
         create_plate_detector("missing")
-    with pytest.raises(UnknownBackendError, match="available: fake"):
+    with pytest.raises(UnknownBackendError, match="available: fake, fast_plate_ocr, rapidocr"):
         create_plate_ocr("missing")
 
     assert issubclass(DetectorError, AnprError)

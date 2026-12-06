@@ -42,8 +42,12 @@ def check_detector_contract(detector: PlateDetector) -> None:
     assert not detector.loaded
 
 
-def check_ocr_contract(ocr: PlateOcr, *, expected_text: str) -> None:
-    """Run the A-10 OCR invariants against *ocr*."""
+def check_ocr_contract(ocr: PlateOcr, *, expected_text: str | None = None) -> None:
+    """Run the A-10 OCR invariants against *ocr*.
+
+    ``expected_text`` is supplied for deterministic fakes; real backends run
+    the same shape/determinism/safety checks without a text expectation.
+    """
     ocr.load()
     assert ocr.loaded
     assert ocr.info["name"] == ocr.name
@@ -53,7 +57,8 @@ def check_ocr_contract(ocr: PlateOcr, *, expected_text: str) -> None:
     second = ocr.recognize(image)
     assert first == second, "OCR must be deterministic"
     assert isinstance(first, OcrResult)
-    assert first.text == expected_text
+    if expected_text is not None:
+        assert first.text == expected_text
     assert 0.0 <= first.confidence <= 1.0
     assert all(0.0 <= value <= 1.0 for value in first.char_confidences)
 

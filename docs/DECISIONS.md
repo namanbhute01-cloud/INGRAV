@@ -428,3 +428,25 @@ discarded); they are classified `relaxed` or `none`, not silently dropped.
   for a fine-tuned YOLO backend, or (b) continue with the fast-alpr ONNX
   candidate. Weights must be recorded in `models/manifest.yaml` with licence,
   source and hash before becoming `default`.
+
+## D-031 — P1.D OCR candidates: fast-plate-ocr and RapidOCR are runnable
+
+**Status:** accepted (Phase 1 P1.D, 2026-12-06)
+
+- `FastPlateOcr` wraps fast-plate-ocr's `cct-xs-v2-global-model` through the
+  public `LicensePlateRecognizer` API. It converts the pipeline's BGR crop to
+  RGB, returns mean per-character confidence and keeps the raw text for the
+  pure normaliser. It is the development OCR candidate, not a default.
+- `RapidOcrEngine` runs RapidOCR recognition only (`use_det=False`) on one
+  plate crop. It returns the line score (no per-character confidence) and is a
+  general scene-text comparison candidate.
+- Both adapters short-circuit degenerate crops with empty text and translate
+  runtime failures into `OcrError`, which the pipeline counts and degrades.
+  No plate text is logged by either adapter.
+- The opt-in A-10 suite passed for both on 2026-12-06; each read the same
+  owner plate crop with one character/separator difference
+  (`docs/reports/eval_anpr_ocr_2026-12-06.md`). This is plumbing/qualitative
+  evidence only; no labelled Indian-plate accuracy claim is made.
+- PaddleOCR was not installed and is not required while two candidates are
+  runnable. If it is added later it must pass the same A-10 and benchmark
+  protocol before being considered for `default`.

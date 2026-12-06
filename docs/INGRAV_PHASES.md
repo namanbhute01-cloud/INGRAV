@@ -2,7 +2,7 @@
 
 **Source of truth:** `docs/INGRAV_ARCHITECTURE.md`
 **Execution plan:** `docs/INGRAV_OPENCODE_INSTRUCTIONS.md`
-**Current phase:** Phase 1 — Module 02 ANPR (P1.A–P1.C done; P1.D next).
+**Current phase:** Phase 1 — Module 02 ANPR (P1.A–P1.D done; P1.E next).
 
 Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[!]` blocked / needs owner.
 
@@ -66,10 +66,14 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[!]` blocked / 
   - [x] Exit: both runnable detectors pass the opt-in A-10 suite; qualitative
     owner-crop report in `docs/reports/eval_anpr_detectors_2026-12-06.md`;
     no accuracy or realtime claim
-- [ ] P1.D Real OCR backends
-  - [ ] fast-plate-ocr (MIT; candidate)
-  - [ ] RapidOCR (Apache-2.0; candidate)
-  - [ ] optional PaddleOCR
+- [x] P1.D Real OCR backends
+  - [x] fast-plate-ocr (MIT; candidate)
+  - [x] RapidOCR (Apache-2.0; candidate)
+  - [!] optional PaddleOCR — not installed; two runnable candidates pass, so
+    it remains optional
+  - [x] Exit: both runnable OCRs pass the opt-in A-10 suite and read an owner
+    plate crop; report in `docs/reports/eval_anpr_ocr_2026-12-06.md`; no
+    accuracy claim
 - [ ] P1.E CLI, benchmark, visualisation
   - [ ] `main.py` commands (`check`, `read`, `detect`, `run`, `export`)
   - [ ] benchmark runner + labels parser + CER/exact-match

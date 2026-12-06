@@ -138,6 +138,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (plumbing/qualitative only; no accuracy claim).
 - `models/manifest.yaml` is now tracked; weights remain ignored. Added the
   `anpr-fast` optional extra.
+- Module 02 P1.D real OCR adapters: `FastPlateOcr` (fast-plate-ocr
+  `cct-xs-v2-global-model`, lazy import, RGB conversion, mean per-character
+  confidence) and `RapidOcrEngine` (recognition-only RapidOCR, line score).
+  Both return empty text for degenerate crops and raise typed `OcrError`s on
+  runtime failures.
+- Opt-in real OCR coverage in the A-10 suite, `anpr-rapid` optional extra, and
+  `docs/reports/eval_anpr_ocr_2026-12-06.md` (plumbing/qualitative only; no
+  accuracy claim). Both candidates read an owner plate crop; the text is not
+  recorded in the report.
 
 ### Changed
 - Module 01 shares only the pure `ingrav_contracts` value objects and geometry
