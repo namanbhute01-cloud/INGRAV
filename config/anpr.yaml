@@ -1,0 +1,65 @@
+# Module 02 — ANPR and the plate list.
+#
+# `enabled: false` leaves the application exactly as before: no ANPR threads,
+# no plate endpoints, no extra writes.  Turn it on only after choosing and
+# measuring backends on your own footage (see docs/DECISIONS.md, D-028).
+#
+# The shipped backend names are candidates, not accuracy claims:
+#   detector: fast_alpr (MIT code; ONNX YOLOv9 plate detector, downloaded by
+#             the runtime into its cache)
+#   ocr:      fast_plate_ocr (MIT code; CCT ONNX plate OCR, downloaded by the
+#             runtime into its cache)
+# Neither has been measured on Indian plates yet.
+
+anpr:
+  enabled: false
+  profile: standard          # lite | standard | accurate
+
+  detector:
+    backend: fast_alpr
+    model: null              # fast_alpr selects its own model id
+    conf: 0.30
+    imgsz_min: 320
+    imgsz_max: 640
+
+  ocr:
+    backend: fast_plate_ocr
+    variant: null
+    min_conf: 0.30
+
+  search:
+    vehicle_pad_pct: 0.05
+    vertical_band: null      # optional prior [0.3, 1.0]; off until validated
+
+  quality:
+    min_width_px: 80         # camera/ROI-placement KPI; validate on your footage
+    min_height_px: 18
+    min_sharpness: 40.0      # Laplacian variance, calibrate on your cameras
+    brightness: [40.0, 220.0]
+    aspect: [1.5, 6.5]       # two-line ~2:1, single-line ~4-5:1
+
+  schedule:
+    detect_every_n_samples: 1
+    ocr_min_interval_s: 0.3
+    max_ocr_per_track: 15
+    stop_after_confirmed_extra: 2
+
+  consensus:
+    min_frames: 3
+    min_agreement: 0.60
+    min_weight: 1.2
+    char_vote: true
+    buffer_cap: 40
+
+  registry:
+    dedupe_window_s: 900     # 15 min; exact re-entry only, near matches flagged
+    flag_edit_distance: 1
+
+  evidence:
+    save_plate_crop: true
+    save_vehicle_crop: true
+    jpeg_quality: 90
+
+  privacy:
+    log_plate_text: false    # never log plate text at INFO or above
+    retention_days: 90

@@ -49,6 +49,9 @@ detection-core = "detection_core.main:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+anpr_core = ["data/*.yaml"]
+
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
@@ -63,7 +66,7 @@ markers = [
 
 [tool.coverage.run]
 branch = true
-source = ["industrial_vision", "detection_core"]
+source = ["industrial_vision", "detection_core", "ingrav_contracts", "anpr_core"]
 
 [tool.coverage.report]
 show_missing = true
@@ -85,7 +88,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 ignore = ["E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["industrial_vision", "detection_core"]
+known-first-party = ["industrial_vision", "detection_core", "ingrav_contracts", "anpr_core", "tools"]
 
 [tool.ruff.format]
 quote-style = "double"

@@ -7,6 +7,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
+
 from tools.make_synthetic_clip import make_synthetic_clip, render_frame
 
 

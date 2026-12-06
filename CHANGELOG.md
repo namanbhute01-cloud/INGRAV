@@ -92,7 +92,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Live-path tests: scripted `FakeBackend` through the pipeline, IoU tracker
   identity, monitor filter, preview box drawing and monitor API round-trip.
 
+- Phase 0 foundation: pure shared `src/ingrav_contracts/` package (types,
+  geometry, clocks, interfaces); `industrial_vision.core.*` keeps re-export
+  shims so existing imports are unchanged.
+- `detection_core` now imports only `ingrav_contracts`; the previous application
+  dependency is gone.
+- Architecture/import-boundary tests (AST) enforce contracts purity, module
+  isolation and isolated heavy-runtime imports; contract-conformance tests run
+  the fake detection backend through the shared protocol.
+- Numbered SQLite migration runner (`schema_migrations`, one transaction per
+  step) for new module tables, with rollback tests.
+- `models/manifest.yaml` plus `tools/verify_models.py` (hash, required file,
+  duplicate-id and evaluation-report checks); weights remain uncommitted.
+- GitHub Actions CI with path-filtered quality/test jobs; `.gitignore` audit.
+- Module 02 P1.A pure core: text normaliser, Indian formats/state codes/BH
+  series/relaxed classification, validity-checked confusable correction,
+  quality metrics and gate, weighted consensus with character vote, per-track
+  aggregator lifecycle, registry merge/dedupe/manual correction, OCR scheduler
+  and `config/anpr.yaml` with strict pydantic validation.
+- Module 02 tests A-01…A-09 (112 tests); pure `anpr_core` line/branch coverage
+  97 %, strict mypy clean. No real backend accuracy is claimed yet.
+
 ### Changed
+- Module 01 shares only the pure `ingrav_contracts` value objects and geometry
+  with the app; the rest of the application is not imported.
 - Shipped web port is `8010` (architecture example used `8000`, which is often
   occupied). Override with `--port`; recorded in `docs/DECISIONS.md`.
 - Engine now owns an injected `ROIStore` and persists every ROI change in
@@ -103,8 +126,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   rectangle, so resizing the window never moves the zone; ResizeObserver redraws.
 - MJPEG stream exposes `?overlay=0` query parameter to hide server-drawn ROI
   while the canvas editor is open.
-- Module 01 shares only the pure `industrial_vision.core` value objects and
-  geometry with the app; the rest of the application is not imported.
 - `VideoSource.__enter__` leaves an already-open source untouched, so
   `open_source(...)` can be used safely in a `with` block.
 - Mypy override for optional runtime stubs (`psutil`, `cactus`, `ultralytics`);

@@ -1,0 +1,48 @@
+# Indian number-plate state / union-territory codes.
+#
+# This file is data, not code: update it when the official list changes and the
+# tests will re-validate it.  Codes are matched case-insensitively after text
+# normalisation.  `legacy` codes are still accepted because older plates remain
+# on the road.
+codes:
+  - AN # Andaman and Nicobar Islands
+  - AP # Andhra Pradesh
+  - AR # Arunachal Pradesh
+  - AS # Assam
+  - BR # Bihar
+  - CH # Chandigarh
+  - CG # Chhattisgarh
+  - DD # Daman and Diu (legacy UT)
+  - DL # Delhi
+  - GA # Goa
+  - GJ # Gujarat
+  - HP # Himachal Pradesh
+  - HR # Haryana
+  - JH # Jharkhand
+  - JK # Jammu and Kashmir
+  - KA # Karnataka
+  - KL # Kerala
+  - LA # Ladakh
+  - LD # Ladakh (alternative)
+  - MH # Maharashtra
+  - ML # Meghalaya
+  - MN # Manipur
+  - MP # Madhya Pradesh
+  - MZ # Mizoram
+  - NL # Nagaland
+  - OD # Odisha
+  - PB # Punjab
+  - PY # Puducherry
+  - RJ # Rajasthan
+  - SK # Sikkim
+  - TN # Tamil Nadu
+  - TR # Tripura
+  - TS # Telangana
+  - TG # Telangana (alternative)
+  - UK # Uttarakhand
+  - UP # Uttar Pradesh
+  - WB # West Bengal
+legacy:
+  - OR # Odisha (old code)
+  - UA # Uttarakhand (old code)
+  - DN # Dadra and Nagar Haveli (old code)

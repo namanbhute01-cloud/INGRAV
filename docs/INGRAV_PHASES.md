@@ -34,16 +34,17 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[!]` blocked / 
 
 ## Phase 1 — Module 02 `anpr_core` + plate list
 
-- [ ] P1.A Pure core
-  - [ ] `types.py`, `config.py`, `config/anpr.yaml`
-  - [ ] `text/normalize.py` (A-01)
-  - [ ] `text/formats_in.py` + `data/in_state_codes.yaml` (A-02)
-  - [ ] positional confusable correction (A-03)
-  - [ ] `quality/metrics.py` + `quality/gate.py` (A-04)
-  - [ ] `aggregate/consensus.py` + `aggregate/aggregator.py` (A-05/A-06)
-  - [ ] `registry/merge.py` (A-07)
-  - [ ] `scheduler.py` (A-08)
-  - [ ] config validation (A-09)
+- [x] P1.A Pure core
+  - [x] `types.py`, `config.py`, `config/anpr.yaml`
+  - [x] `text/normalize.py` (A-01)
+  - [x] `text/formats_in.py` + `data/in_state_codes.yaml` (A-02)
+  - [x] positional confusable correction (A-03)
+  - [x] `quality/metrics.py` + `quality/gate.py` (A-04)
+  - [x] `aggregate/consensus.py` + `aggregate/aggregator.py` (A-05/A-06)
+  - [x] `registry/merge.py` (A-07)
+  - [x] `scheduler.py` (A-08)
+  - [x] config validation (A-09)
+  - [x] Exit: 112 tests pass; `anpr_core` coverage 97 %; no I/O/heavy imports
 - [ ] P1.B Interfaces, fakes, search region, preprocessing
   - [ ] `detect/{base,fake,registry}.py`
   - [ ] `ocr/{base,fake,registry}.py`
