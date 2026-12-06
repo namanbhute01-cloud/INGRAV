@@ -47,6 +47,7 @@ from anpr_core.config import AnprConfig, default_anpr_config_path, load_anpr_con
 from anpr_core.detect.base import PlateDetector
 from anpr_core.detect.registry import available_plate_detectors, create_plate_detector
 from anpr_core.errors import AnprError
+from anpr_core.factory import create_detector_from_config, create_ocr_from_config
 from anpr_core.ocr.base import PlateOcr
 from anpr_core.ocr.registry import available_plate_ocr, create_plate_ocr
 from anpr_core.pipeline import AnprPipeline
@@ -169,15 +170,13 @@ def _build_detector(
     model: str | None = None,
     conf: float | None = None,
 ) -> PlateDetector:
-    selected = config if config is not None and config.detector.backend == name else None
-    threshold = conf if conf is not None else (selected.detector.conf if selected else 0.30)
-    weights = model if model is not None else (selected.detector.model if selected else None)
+    if config is not None and config.detector.backend == name:
+        return create_detector_from_config(config, model=model, conf=conf)
+    threshold = conf if conf is not None else 0.30
     if name == "fast_alpr":
-        return create_plate_detector(name, model=weights, conf_thresh=threshold)
+        return create_plate_detector(name, model=model, conf_thresh=threshold)
     if name == "mirage":
-        return create_plate_detector(name, weights=weights, conf=threshold)
-    if name == "fake":
-        return create_plate_detector(name)
+        return create_plate_detector(name, weights=model, conf=threshold)
     return create_plate_detector(name)
 
 
@@ -187,14 +186,10 @@ def _build_ocr(
     *,
     variant: str | None = None,
 ) -> PlateOcr:
-    if name == "fast_plate_ocr":
-        configured = config.ocr.variant if config and config.ocr.backend == name else None
-        return create_plate_ocr(name, variant=variant or configured, device="cpu")
+    if config is not None and config.ocr.backend == name:
+        return create_ocr_from_config(config, variant=variant)
     if name == "rapidocr":
-        score = config.ocr.min_conf if config and config.ocr.backend == name else 0.30
-        return create_plate_ocr(name, text_score=score)
-    if name == "fake":
-        return create_plate_ocr(name)
+        return create_plate_ocr(name, text_score=0.30)
     return create_plate_ocr(name)
 
 

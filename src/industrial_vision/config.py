@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from anpr_core.config import AnprConfig, load_anpr_config
 from industrial_vision.roi.roi_config import ROIConfig
 
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
@@ -369,3 +370,11 @@ def load_configs(config_dir: Path) -> tuple[AppConfig, CamerasConfig]:
         load_app_config(config_dir / "app.yaml"),
         load_cameras_config(config_dir / "cameras.yaml"),
     )
+
+
+def load_configs_with_anpr(config_dir: Path) -> tuple[AppConfig, CamerasConfig, AnprConfig]:
+    """Load the application, camera and ANPR configuration from a directory."""
+    app_config = load_app_config(config_dir / "app.yaml")
+    cameras_config = load_cameras_config(config_dir / "cameras.yaml")
+    anpr_config = load_anpr_config(config_dir / "anpr.yaml")
+    return app_config, cameras_config, anpr_config

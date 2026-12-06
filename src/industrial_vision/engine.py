@@ -13,17 +13,36 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import timezone
+from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from typing import cast
+from zoneinfo import ZoneInfo
 
 import cv2
 import numpy as np
 from numpy.typing import NDArray
 
+from anpr_core.aggregate.aggregator import ConsensusPolicy
+from anpr_core.config import AnprConfig
+from anpr_core.detect.base import PlateDetector
+from anpr_core.factory import create_detector_from_config, create_ocr_from_config
+from anpr_core.ocr.base import PlateOcr
+from anpr_core.preprocess.plate import PreprocessConfig
+from anpr_core.quality.gate import QualityThresholds
+from anpr_core.scheduler import SchedulePolicy
+from anpr_core.search.region import SearchPolicy
+from anpr_core.types import PlateAuditEntry
 from detection_core.detection import DetectionBackend, create_backend
 from industrial_vision import __version__
+from industrial_vision.anpr.store import (
+    DATABASE_FILENAME,
+    PlateListFilters,
+    PlateQueryResult,
+    PlateStore,
+    PlateStoreError,
+)
+from industrial_vision.anpr.worker import AnprJob, AnprWorker
 from industrial_vision.camera.frame_reader import (
     FramePacket,
     FrameReader,
@@ -37,8 +56,11 @@ from industrial_vision.detection.evidence import EvidenceStore
 from industrial_vision.detection.live import LiveDetectionState, LiveDetectionWorker
 from industrial_vision.detection.settings import MonitorConfig
 from industrial_vision.detection.tracker import TrackedDetection
+from industrial_vision.events.bus import EventBus
 from industrial_vision.roi.roi_config import ROIConfig
 from industrial_vision.roi.roi_store import ROIState, ROIStore, ROIStoreError
+from industrial_vision.storage.database import apply_app_migrations
+from ingrav_contracts.types import PlateRecord, PRect, TrackedVehicle
 
 LOGGER = logging.getLogger(__name__)
 
@@ -48,6 +70,7 @@ RAW_JPEG_QUALITY = 85
 _PLACEHOLDER_SIZE = (960, 540)
 _PLACEHOLDER_QUALITY = 70
 _FRAME_BOUNDARY = b"--frame\r\n"
+_RETENTION_INTERVAL_S = 24 * 60 * 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +96,9 @@ class VisionEngine:
         roi_store: ROIStore | None = None,
         backend_factory: Callable[[CameraConfig], DetectionBackend] | None = None,
         evidence_directory: Path | None = None,
+        anpr_config: AnprConfig | None = None,
+        event_bus: EventBus | None = None,
+        plate_store: PlateStore | None = None,
     ) -> None:
         self._app_config = app_config
         self._cameras = {camera.id: camera for camera in cameras_config.cameras}
@@ -83,6 +109,16 @@ class VisionEngine:
         self._evidence_store = EvidenceStore(
             evidence_directory or app_config.data_dir / "detectedstuff"
         )
+        self._anpr_config = anpr_config
+        self._event_bus = event_bus
+        self._plate_store = plate_store
+        self._owns_plate_store = False
+        self._anpr_startup_error: str | None = None
+        self._anpr_worker_errors: dict[str, str] = {}
+        self._anpr_workers: dict[str, AnprWorker] = {}
+        self._retention_thread: threading.Thread | None = None
+        self._retention_stop = threading.Event()
+        self._start_anpr_store()
         self._roi_states: dict[str, ROIState] = {
             camera.id: ROIState(camera_id=camera.id, version=1, roi=camera.default_roi)
             for camera in cameras_config.cameras
@@ -106,6 +142,13 @@ class VisionEngine:
         if self._started_monotonic is not None:
             return
         self._stop_event.clear()
+        if (
+            self._anpr_config is not None
+            and self._anpr_config.enabled
+            and self._plate_store is None
+            and self._anpr_startup_error is None
+        ):
+            self._start_anpr_store()
         self._restore_rois()
         for camera in self._cameras.values():
             self._readers[camera.id] = self._build_reader(camera)
@@ -114,16 +157,20 @@ class VisionEngine:
         for camera in self._cameras.values():
             if camera.detector.backend != "none":
                 self._workers[camera.id] = self._build_worker(camera)
+        if self.anpr_enabled:
+            self._start_anpr_workers()
+            self._start_retention_job()
         for worker in self._workers.values():
             worker.start()
         self._started_monotonic = time.monotonic()
         LOGGER.info(
-            "Engine started: stage=%s cameras=%s preview=%dx%d@%dfps",
+            "Engine started: stage=%s cameras=%s preview=%dx%d@%dfps anpr=%s",
             STAGE,
             ", ".join(self._cameras),
             self._app_config.web.preview_width,
             int(self._app_config.web.preview_width * 9 / 16),
             self._app_config.web.preview_fps,
+            "on" if self.anpr_enabled else "off",
         )
 
     def stop(self) -> None:
@@ -134,11 +181,86 @@ class VisionEngine:
         for worker in self._workers.values():
             worker.stop()
         self._workers.clear()
+        self._retention_stop.set()
+        retention_thread = self._retention_thread
+        if retention_thread is not None:
+            retention_thread.join(timeout=3.0)
+        self._retention_thread = None
+        for anpr_worker in self._anpr_workers.values():
+            anpr_worker.stop()
+        self._anpr_workers.clear()
+        self._anpr_worker_errors.clear()
         for reader in self._readers.values():
             reader.stop()
         self._readers.clear()
+        if self._owns_plate_store and self._plate_store is not None:
+            self._plate_store.close()
+            self._plate_store = None
+            self._owns_plate_store = False
         self._started_monotonic = None
         LOGGER.info("Engine stopped")
+
+    def _start_anpr_store(self) -> None:
+        """Create the plate registry when Module 02 is enabled.
+
+        A storage failure disables the plate list but must not prevent the
+        vehicle-detection app from running.
+        """
+        if self._anpr_config is None or not self._anpr_config.enabled:
+            return
+        try:
+            if self._event_bus is None:
+                self._event_bus = EventBus()
+            if self._plate_store is None:
+                database_path = self._app_config.data_dir / DATABASE_FILENAME
+                apply_app_migrations(database_path)
+                self._plate_store = PlateStore(
+                    database_path,
+                    dedupe_window_s=self._anpr_config.registry.dedupe_window_s,
+                    flag_edit_distance=self._anpr_config.registry.flag_edit_distance,
+                    retention_days=self._anpr_config.privacy.retention_days,
+                )
+                self._owns_plate_store = True
+        except Exception as exc:  # fail soft: keep the camera app alive
+            LOGGER.error("ANPR unavailable; plate list disabled: %s", exc)
+            self._anpr_startup_error = type(exc).__name__
+
+    def _start_anpr_workers(self) -> None:
+        self._anpr_worker_errors.clear()
+        for camera in self._cameras.values():
+            if camera.detector.backend == "none":
+                continue
+            try:
+                self._anpr_workers[camera.id] = self._build_anpr_worker(camera)
+            except Exception as exc:  # fail soft: one bad backend cannot stop the app
+                self._anpr_worker_errors[camera.id] = type(exc).__name__
+                LOGGER.error(
+                    "ANPR worker unavailable: camera=%s error=%s",
+                    camera.id,
+                    exc,
+                )
+        for anpr_worker in self._anpr_workers.values():
+            anpr_worker.start()
+
+    def _start_retention_job(self) -> None:
+        """Purge expired plates at startup and once per day thereafter."""
+        self._retention_stop.clear()
+        thread = threading.Thread(
+            target=self._run_retention,
+            name="anpr-retention",
+            daemon=True,
+        )
+        self._retention_thread = thread
+        thread.start()
+
+    def _run_retention(self) -> None:
+        while True:
+            try:
+                self.purge_plates()
+            except Exception as exc:  # fail soft: retention must not stop the app
+                LOGGER.error("Plate retention purge failed: %s", exc)
+            if self._retention_stop.wait(_RETENTION_INTERVAL_S):
+                return
 
     def _build_reader(self, camera: CameraConfig) -> FrameReader:
         source = camera.source
@@ -162,6 +284,7 @@ class VisionEngine:
             imgsz_min=detector.imgsz_min,
             imgsz_max=detector.imgsz_max,
             evidence_store=self._evidence_store,
+            result_callback=self._anpr_result_callback if self.anpr_enabled else None,
         )
 
     # -- camera API ----------------------------------------------------
@@ -217,6 +340,16 @@ class VisionEngine:
             )
         with self._roi_lock:
             self._roi_states[camera_id] = state
+        anpr_worker = self._anpr_workers.get(camera_id)
+        if anpr_worker is not None:
+            try:
+                anpr_worker.set_padded_roi(self._anpr_padded_roi(camera_id))
+            except Exception as exc:  # fail soft on the preview path
+                LOGGER.error(
+                    "ANPR ROI update failed: camera=%s error=%s",
+                    camera_id,
+                    exc,
+                )
         LOGGER.info(
             "ROI applied: camera=%s version=%d enabled=%s zone=(%.3f,%.3f,%.3f,%.3f)",
             camera_id,
@@ -259,6 +392,10 @@ class VisionEngine:
             )
         with self._roi_lock:
             self._roi_states[camera_id] = state
+        if not enabled:
+            anpr_worker = self._anpr_workers.get(camera_id)
+            if anpr_worker is not None:
+                anpr_worker.reset()
         LOGGER.info(
             "Detection %s: camera=%s version=%d",
             "armed" if enabled else "disarmed",
@@ -301,6 +438,212 @@ class VisionEngine:
                 backend=self._cameras[camera_id].detector.backend,
             )
         return worker.latest()
+
+    # -- ANPR ----------------------------------------------------------
+    @property
+    def anpr_enabled(self) -> bool:
+        """Whether Module 02 is enabled and its registry started cleanly."""
+        return (
+            self._anpr_config is not None
+            and self._anpr_config.enabled
+            and self._anpr_startup_error is None
+        )
+
+    @property
+    def event_bus(self) -> EventBus | None:
+        """The process-wide plate event bus, when configured."""
+        return self._event_bus
+
+    @property
+    def plate_store(self) -> PlateStore | None:
+        """The plate registry, or ``None`` when ANPR is disabled."""
+        return self._plate_store if self.anpr_enabled else None
+
+    @property
+    def plate_evidence_directory(self) -> Path:
+        """Root directory for plate and vehicle crop evidence."""
+        return self._app_config.data_dir / "evidence" / "plates"
+
+    def anpr_health(self) -> dict[str, object]:
+        """Return ANPR worker and registry health without plate text."""
+        if self._anpr_config is None or not self._anpr_config.enabled:
+            return {"enabled": False}
+        if self._anpr_startup_error is not None:
+            return {"enabled": False, "error": self._anpr_startup_error}
+        config = self._anpr_config
+        return {
+            "enabled": True,
+            "profile": config.profile,
+            "backends": {
+                "detector": config.detector.backend,
+                "ocr": config.ocr.backend,
+            },
+            "cameras": {
+                camera_id: worker.health() for camera_id, worker in self._anpr_workers.items()
+            },
+            "worker_errors": dict(self._anpr_worker_errors),
+            "store": self._plate_store.health() if self._plate_store is not None else None,
+        }
+
+    def _build_anpr_backends(self) -> tuple[PlateDetector, PlateOcr]:
+        config = self._anpr_config
+        if config is None:
+            raise PlateStoreError("ANPR configuration is missing")
+        return create_detector_from_config(config), create_ocr_from_config(config)
+
+    def _build_anpr_worker(self, camera: CameraConfig) -> AnprWorker:
+        config = self._anpr_config
+        if config is None or self._plate_store is None or self._event_bus is None:
+            raise PlateStoreError("ANPR is not configured")
+        detector, ocr = self._build_anpr_backends()
+        quality = config.quality
+        return AnprWorker(
+            camera.id,
+            detector=detector,
+            ocr=ocr,
+            padded_roi=self._anpr_padded_roi(camera.id),
+            quality=QualityThresholds(
+                min_width_px=quality.min_width_px,
+                min_height_px=quality.min_height_px,
+                min_sharpness=quality.min_sharpness,
+                min_brightness=quality.brightness[0],
+                max_brightness=quality.brightness[1],
+                min_aspect=quality.aspect[0],
+                max_aspect=quality.aspect[1],
+            ),
+            search=SearchPolicy(
+                vehicle_pad_pct=config.search.vehicle_pad_pct,
+                vertical_band=config.search.vertical_band,
+                imgsz_min=config.detector.imgsz_min,
+                imgsz_max=config.detector.imgsz_max,
+            ),
+            preprocess=PreprocessConfig(),
+            schedule=SchedulePolicy(
+                detect_every_n_samples=config.schedule.detect_every_n_samples,
+                ocr_min_interval_s=config.schedule.ocr_min_interval_s,
+                max_ocr_per_track=config.schedule.max_ocr_per_track,
+            ),
+            consensus=ConsensusPolicy(
+                min_frames=config.consensus.min_frames,
+                min_agreement=config.consensus.min_agreement,
+                min_weight=config.consensus.min_weight,
+                char_vote=config.consensus.char_vote,
+                buffer_cap=config.consensus.buffer_cap,
+                stop_after_confirmed_extra=config.schedule.stop_after_confirmed_extra,
+            ),
+            store=self._plate_store,
+            event_bus=self._event_bus,
+            evidence_directory=self.plate_evidence_directory,
+            lost_timeout_s=max(0.1, camera.events.lost_timeout_s),
+            queue_size=8,
+            folder_timezone=ZoneInfo(self._app_config.timezone),
+        )
+
+    def _anpr_padded_roi(self, camera_id: str) -> PRect:
+        """Return the current padded ROI in frame pixels.
+
+        Before the first frame the frame size is unknown; a large search cap
+        keeps detection inside the vehicle box until the ROI is refreshed.
+        """
+        state = self.roi_state(camera_id)
+        width, height = self._frame_size(camera_id)
+        if width is None or height is None:
+            return PRect(0, 0, 1 << 20, 1 << 20)
+        zone = state.roi.to_pixels(width, height)
+        padded = padded_crop(zone, width, height, state.roi.pad_pct)
+        if padded.w <= 0 or padded.h <= 0:
+            return PRect(0, 0, max(1, width), max(1, height))
+        return padded
+
+    def _anpr_result_callback(
+        self,
+        camera_id: str,
+        packet: FramePacket,
+        tracked: tuple[TrackedDetection, ...],
+    ) -> None:
+        """Queue one live detection result for the ANPR worker."""
+        anpr_worker = self._anpr_workers.get(camera_id)
+        if anpr_worker is None or not tracked:
+            return
+        try:
+            vehicles = tuple(
+                TrackedVehicle(
+                    camera_id=camera_id,
+                    frame_seq=packet.seq,
+                    ts=packet.captured_wall,
+                    track_id=item.track_id,
+                    class_name=item.detection.class_name,
+                    confidence=item.detection.conf,
+                    box=item.detection.box,
+                )
+                for item in tracked
+            )
+            anpr_worker.submit(
+                AnprJob(
+                    camera_id=camera_id,
+                    frame_seq=packet.seq,
+                    ts=packet.captured_wall,
+                    image_bgr=packet.frame,
+                    detections=vehicles,
+                )
+            )
+        except Exception as exc:  # never let ANPR break live detection
+            LOGGER.error("ANPR job build failed: camera=%s error=%s", camera_id, exc)
+
+    def _require_plate_store(self) -> PlateStore:
+        if not self.anpr_enabled or self._plate_store is None:
+            raise PlateStoreError("ANPR is disabled")
+        return self._plate_store
+
+    def list_plates(self, filters: PlateListFilters) -> PlateQueryResult:
+        """List plate rows with filters and cursor pagination."""
+        return self._require_plate_store().list_plates(filters)
+
+    def get_plate(self, plate_id: int) -> PlateRecord | None:
+        """Return one plate registry row or ``None``."""
+        return self._require_plate_store().get_plate(plate_id)
+
+    def audit_plates(self, plate_id: int) -> tuple[PlateAuditEntry, ...]:
+        """Return the audit trail for one plate row."""
+        return self._require_plate_store().audit_plates(plate_id)
+
+    def export_plates(self, fmt: str) -> str:
+        """Export the plate list as CSV or JSON Lines."""
+        return self._require_plate_store().export(fmt)
+
+    def manual_correction(self, plate_id: int, new_text: str, *, actor: str) -> PlateRecord:
+        """Apply an operator correction and write its audit entry."""
+        return self._require_plate_store().manual_correction(
+            plate_id,
+            new_text,
+            actor=actor,
+            ts=datetime.now(timezone.utc),
+        )
+
+    def merge_plates(
+        self,
+        source_plate_id: int,
+        target_plate_id: int,
+        *,
+        actor: str,
+    ) -> PlateRecord:
+        """Merge one reviewer-confirmed duplicate into a target row."""
+        return self._require_plate_store().merge_plates(
+            source_plate_id,
+            target_plate_id,
+            actor=actor,
+        )
+
+    def unmerge_plates(self, plate_id: int) -> PlateRecord:
+        """Split a merged plate row back into its sources."""
+        return self._require_plate_store().unmerge(plate_id)
+
+    def purge_plates(self) -> list[str]:
+        """Delete rows and crops older than the configured retention window."""
+        store = self._require_plate_store()
+        config = self._anpr_config
+        retention_days = config.privacy.retention_days if config is not None else 90
+        return store.purge_expired(retention_days)
 
     def _restore_rois(self) -> None:
         """Load saved ROIs and monitoring policies, seeding defaults."""
@@ -400,6 +743,7 @@ class VisionEngine:
                 "note": _health_note(self._cameras, self._workers),
             },
             "detection": detection,
+            "anpr": self.anpr_health(),
             "cameras": cameras,
             "errors": errors + detector_errors,
         }

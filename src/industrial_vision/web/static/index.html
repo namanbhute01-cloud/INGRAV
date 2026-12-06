@@ -77,6 +77,70 @@
               <span class="metric-value" id="dropped">0</span>
             </div>
           </div>
+
+          <section class="panel plates-panel" id="plates-panel" hidden>
+            <div class="panel-head">
+              <h2>Plate list</h2>
+              <span class="tag" id="plates-count">0 rows</span>
+            </div>
+            <p class="muted" id="plates-note">
+              Operator-reviewed registry. Near matches are flagged, never merged
+              automatically; unreadable passes stay in the list for review.
+            </p>
+            <div class="plate-filters">
+              <label class="field">
+                <span>Search</span>
+                <input id="plates-search" type="search" placeholder="Plate prefix" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>Status</span>
+                <select id="plates-status">
+                  <option value="">All</option>
+                  <option value="confirmed">Confirmed</option>
+                  <option value="provisional">Provisional</option>
+                  <option value="unreadable">Unreadable</option>
+                  <option value="manual">Manual</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>From</span>
+                <input id="plates-from" type="date" />
+              </label>
+              <label class="field">
+                <span>To</span>
+                <input id="plates-to" type="date" />
+              </label>
+              <div class="plate-filter-actions">
+                <button type="button" class="button" id="plates-refresh">Apply</button>
+                <button type="button" class="button" id="plates-export-csv">CSV</button>
+                <button type="button" class="button" id="plates-export-jsonl">JSONL</button>
+              </div>
+            </div>
+            <p class="roi-message" id="plates-message" hidden></p>
+            <div class="plate-table-wrap">
+              <table class="plate-table">
+                <thead>
+                  <tr>
+                    <th>Seen</th>
+                    <th>Plate</th>
+                    <th>Status</th>
+                    <th>Conf.</th>
+                    <th>Class</th>
+                    <th>Sightings</th>
+                    <th>Crops</th>
+                  </tr>
+                </thead>
+                <tbody id="plates-body"></tbody>
+              </table>
+            </div>
+            <div class="empty-state" id="plates-empty">
+              <span class="empty-icon" aria-hidden="true">▤</span>
+              <p>No plate passes recorded yet. Enable ANPR and arm detection.</p>
+            </div>
+            <div class="plate-foot">
+              <button type="button" class="button" id="plates-more" hidden>Load more</button>
+            </div>
+          </section>
         </section>
 
         <aside class="sidebar">
@@ -220,9 +284,61 @@
         </aside>
       </main>
 
+      <dialog class="plate-dialog" id="plate-dialog">
+        <form method="dialog" id="plate-form">
+          <div class="panel-head">
+            <h2 id="plate-dialog-title">Plate</h2>
+            <span class="tag" id="plate-dialog-status">—</span>
+          </div>
+          <div class="plate-dialog-body">
+            <div class="plate-evidence">
+              <figure>
+                <img id="plate-dialog-plate" alt="Plate crop" />
+                <figcaption>Plate crop</figcaption>
+              </figure>
+              <figure>
+                <img id="plate-dialog-vehicle" alt="Vehicle crop" />
+                <figcaption>Vehicle crop</figcaption>
+              </figure>
+            </div>
+            <dl class="kv">
+              <div><dt>First seen</dt><dd id="plate-dialog-first">—</dd></div>
+              <div><dt>Last seen</dt><dd id="plate-dialog-last">—</dd></div>
+              <div><dt>Camera</dt><dd id="plate-dialog-camera">—</dd></div>
+              <div><dt>Sightings</dt><dd id="plate-dialog-sightings">—</dd></div>
+              <div><dt>Auto text</dt><dd id="plate-dialog-auto">—</dd></div>
+              <div><dt>Duplicate of</dt><dd id="plate-dialog-duplicate">—</dd></div>
+            </dl>
+            <fieldset class="plate-alternatives" id="plate-alternatives-field" hidden>
+              <legend>Top alternatives</legend>
+              <div id="plate-alternatives"></div>
+            </fieldset>
+            <label class="field">
+              <span>Corrected plate</span>
+              <input id="plate-edit-text" type="text" maxlength="32" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>Note (audit only)</span>
+              <input id="plate-edit-note" type="text" maxlength="500" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>Merge into plate id</span>
+              <input id="plate-merge-into" type="number" min="1" step="1" />
+            </label>
+            <ul class="plate-audit" id="plate-audit"></ul>
+          </div>
+          <div class="plate-dialog-actions">
+            <button type="button" class="button" id="plate-dialog-close">Close</button>
+            <button type="button" class="button" id="plate-unmerge" hidden>Unmerge</button>
+            <button type="button" class="button" id="plate-merge">Merge</button>
+            <button type="button" class="button primary" id="plate-save">Save correction</button>
+          </div>
+        </form>
+      </dialog>
+
       <footer class="footer">
         <span>V0.1 · ROI-restricted inference · CPU-first</span>
-        <span>Detection runs on the padded ROI crop; plates remain out of scope.</span>
+        <span>Detection runs on the padded ROI crop; plate crops appear here when Module 02 is enabled.</span>
       </footer>
     </div>
 

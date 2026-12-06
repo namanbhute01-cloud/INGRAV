@@ -1,7 +1,8 @@
 # Module 02 — ANPR and the Plate List
 
-**Status:** P1.A–P1.E standalone implementation complete; accuracy on owner
-footage pending. Application persistence, API, UI and live wiring are P1.F.
+**Status:** P1.A–P1.F complete: core, CLI, benchmark, visualisation, SQLite
+registry, API, UI and live application wiring. Accuracy on owner footage and
+the G-M02 gate are still pending (P1.G).
 
 Module 02 detects and reads number plates inside the operator's ROI, aggregates
 multiple reads per vehicle pass, and provides the rules for the searchable plate
@@ -13,6 +14,7 @@ runtime at module import time.
 src/anpr_core/
 ├── main.py                  CLI: check / read / detect / run / benchmark / export
 ├── config.py                strict config/anpr.yaml loader
+├── factory.py               config → detector/OCR construction shared with the app
 ├── pipeline.py              frame → ROI search → detect → preprocess → OCR
 ├── service.py               pipeline + per-track aggregation lifecycle
 ├── scheduler.py             bounded OCR scheduling policy
@@ -92,6 +94,58 @@ class PlateOcr(ABC):
   with `possible_duplicate_of` for a human.
 - Manual correction sets `text_final` and never overwrites `text_auto`.
 
+## Application integration (P1.F)
+
+The application wires the standalone core without importing model runtimes at
+module import time:
+
+```
+FrameReader → LiveDetectionWorker ──result_callback──▶ AnprWorker (one per camera)
+                                                         │ bounded drop-oldest queue (8)
+                                                         ▼
+                                              AnprPipeline + AnprService
+                                                         │ final readings
+                                                         ▼
+                                         PlateStore writer thread (SQLite)
+                                                         │
+                                          EventBus ──▶ /api/stream/plates (SSE)
+```
+
+- **Registry.** `src/industrial_vision/storage/schema.py` owns numbered
+  migration 1 (`plate_records`, `plate_audit`, indexes). `PlateStore` opens one
+  WAL SQLite connection and serialises every read and write through one
+  `anpr-plate-writer` thread; inference threads never touch SQLite. The
+  `(camera_id, track_id)` index is rebuilt from `plate_records` on startup, so
+  a restarted track updates its row instead of creating a duplicate. Exact
+  re-entry inside the dedupe window merges automatically; near matches only
+  set `possible_duplicate_of`.
+- **Evidence.** Conclusive readings write JPEG q90 plate and vehicle crops
+  under `data/evidence/plates/YYYY-MM-DD/<camera>/` and store SHA-256 for the
+  plate crop. Evidence is served only through the plate detail routes, with a
+  resolved-path check that rejects traversal and symlinks outside the evidence
+  root.
+- **API.** `GET /api/plates` (status/text/date/camera filters, cursor
+  pagination), `GET /api/plates/{id}` (alternatives, evidence URLs, audit),
+  `PATCH /api/plates/{id}`, `POST /api/plates/{id}/merge|unmerge`,
+  `GET /api/plates/export.csv|.jsonl`, `GET /api/stream/plates` (SSE) and
+  `GET /api/anpr/health`.
+- **UI.** The full-width Plates panel appears only when ANPR is enabled. It
+  renders time, plate text, status badge, confidence, class, sightings and
+  plate/vehicle thumbnails; filters by status, text prefix, camera and date;
+  loads more pages; opens an edit dialog with the top three alternatives and
+  audit trail; and supports correction, merge/unmerge and CSV/JSONL export.
+  Unreadable and provisional rows have distinct styling. SSE triggers a list
+  refresh on `plate.updated` / `plate.confirmed`.
+- **Privacy and retention.** Plate text is not logged at INFO. A retention
+  thread purges rows and evidence older than `privacy.retention_days` at
+  startup and once per day.
+- **Fail soft.** A storage, migration or backend failure disables the plate
+  list (`anpr_health` carries the error) without stopping preview or vehicle
+  detection; one bad camera backend does not stop other cameras. With
+  `anpr.enabled: false` no ANPR thread or retention job starts and every
+  `/api/plates*` or `/api/anpr*` route returns 404; preview, detection and ROI
+  behaviour are unchanged.
+
 ## Install
 
 ```bash
@@ -124,9 +178,9 @@ exists. The file has one strict `anpr:` section; unknown keys are errors.
 | `registry` | 900 s dedupe window, flag edit distance 1 |
 | `privacy` | no plate-text logging, 90-day retention target |
 
-`enabled: false` means the application starts exactly as before (P1.F will wire
-the flag); the standalone CLI ignores `enabled` because invoking it is itself
-the explicit action.
+`enabled: false` means the application starts exactly as before: no ANPR
+worker, retention job or plate routes. The standalone CLI ignores `enabled`
+because invoking it is itself the explicit action.
 
 ## Commands
 
@@ -162,8 +216,8 @@ application. The command still exercises the real frame → search → detect �
 preprocess → OCR → consensus path end to end.
 
 `export` only reads an existing `plate_records` table and maps
-`best_plate_crop` to the documented `plate_crop_path` column. The schema and
-single-writer store are P1.F.
+`best_plate_crop` to the documented `plate_crop_path` column. The same schema
+is used by the application's single-writer registry (P1.F).
 
 ## Labels CSV
 
@@ -245,8 +299,25 @@ plate-text label:
   `export` with fakes; annotated image, plate JSON/CSV and read-only export.
 - A-17: labels parsing (optional columns, negatives, duplicate/unknown fields)
   and accuracy maths including CER and vote groups.
+- A-18: API list/search/filter/paginate, detail, merge/unmerge, CSV/JSONL
+  export and SSE events.
+- A-19: `PATCH` correction preserves `text_auto`, sets `status=manual`, records
+  `corrected_by/at` and writes a `manual_correction` audit row.
+- A-20: registry survives restart; a resumed track updates its row and an
+  exact re-entry merges without a duplicate.
+- A-21: 50 parallel reads/edits while the writer inserts 40 rows; no deadlock
+  and no write errors.
+- A-22: missing detector weights, an unwritable database, OCR recognition
+  failures and queue overflow all leave the app alive with health flags and
+  counters set.
+- A-23: plate text is absent from INFO logs; retention purges expired rows and
+  evidence files at startup and on the daily job.
+- A-24: evidence routes reject `..` paths and symlinks outside the evidence
+  root.
+- A-25: `anpr.enabled: false` starts no ANPR thread, returns 404 on ANPR routes
+  and leaves preview/detection/ROI behaviour unchanged.
 - Renderer tests cover valid frames, empty text, status labels and invalid
   geometry/confidence.
 - No labelled Indian-plate data exists yet; accuracy and the G-M02 gate remain
-  unmeasured. `run` is a pseudo-track harness, not production association.
-  Evidence writing, `plate_records` persistence, API, UI and SSE are P1.F.
+  unmeasured. `run` is a pseudo-track harness, not production association;
+  the live app now feeds real `TrackedVehicle` rows instead.

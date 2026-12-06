@@ -11,7 +11,7 @@ import uvicorn
 
 from detection_core.env import load_env_file
 from industrial_vision import __version__
-from industrial_vision.config import ConfigError, load_configs
+from industrial_vision.config import ConfigError, load_configs_with_anpr
 from industrial_vision.core.logging import configure_logging
 from industrial_vision.engine import VisionEngine
 from industrial_vision.roi.roi_store import DATABASE_FILENAME, ROIStore, ROIStoreError
@@ -68,7 +68,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     try:
-        app_config, cameras_config = load_configs(args.config_dir)
+        app_config, cameras_config, anpr_config = load_configs_with_anpr(args.config_dir)
     except ConfigError as exc:
         LOGGER.error("Configuration error: %s", exc)
         return 2
@@ -92,13 +92,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         LOGGER.error("Port must be between 1 and 65535 (got %s)", port)
         return 2
 
+    db_path = app_config.data_dir / DATABASE_FILENAME
     try:
-        roi_store = ROIStore(app_config.data_dir / DATABASE_FILENAME)
+        roi_store = ROIStore(db_path)
     except ROIStoreError as exc:
         LOGGER.error("Cannot open ROI database: %s", exc)
         return 2
 
-    engine = VisionEngine(app_config, cameras_config, roi_store=roi_store)
+    engine = VisionEngine(
+        app_config,
+        cameras_config,
+        roi_store=roi_store,
+        anpr_config=anpr_config,
+    )
     app = create_app(engine)
     LOGGER.info(
         "Starting Industrial Vision %s on http://%s:%d (%d camera(s): %s)",

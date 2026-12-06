@@ -443,6 +443,7 @@ class PlateRecord:
     possible_duplicate_of: int | None = None
     corrected_by: str | None = None
     corrected_at: datetime | None = None
+    merged_into: int | None = None
 
     def __post_init__(self) -> None:
         if self.plate_id < 0:

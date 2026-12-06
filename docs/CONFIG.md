@@ -1,10 +1,11 @@
 # Configuration (V0.1)
 
-Configuration is YAML validated by pydantic v2 at start-up. Two files are
+Configuration is YAML validated by pydantic v2 at start-up. Three files are
 read from the directory passed to `--config-dir` (default `./config`):
 
 - `app.yaml` — global settings
 - `cameras.yaml` — one entry per camera
+- `anpr.yaml` — Module 02 detector/OCR, quality, dedupe and privacy settings
 
 Every value can be substituted from the environment with `${NAME}` or
 `${NAME:-default}`. The substitution works inside strings, nested mappings and
@@ -231,7 +232,44 @@ two thresholds is neither entering nor exiting, so the state does not flap.
 
 | Key | Default | Notes |
 |---|---|---|
-| `enabled` | `false` | Module 02 ANPR is implemented standalone (`config/anpr.yaml`) but not yet wired into the app (P1.F). Keep `false` until labels and measurements exist. |
+| `enabled` | `false` | Reserved camera-level plate switch; Module 02 is enabled by `anpr.enabled` in `config/anpr.yaml`. Keep ANPR disabled until labels and measurements exist. |
+
+---
+
+## `anpr.yaml`
+
+```yaml
+anpr:
+  enabled: false
+  profile: standard        # lite | standard | accurate
+  detector: { backend: fast_alpr, conf: 0.30, imgsz_min: 320, imgsz_max: 640 }
+  ocr:      { backend: fast_plate_ocr, variant: null, min_conf: 0.30 }
+  search:   { vehicle_pad_pct: 0.05, vertical_band: null }
+  quality:  { min_width_px: 80, min_height_px: 18, min_sharpness: 40,
+              brightness: [40, 220], aspect: [1.5, 6.5] }
+  schedule: { detect_every_n_samples: 1, ocr_min_interval_s: 0.30,
+              max_ocr_per_track: 15, stop_after_confirmed_extra: 2 }
+  consensus: { min_frames: 3, min_agreement: 0.60, min_weight: 1.2,
+               char_vote: true, buffer_cap: 40, stop_after_confirmed_extra: 2 }
+  registry: { dedupe_window_s: 900, flag_edit_distance: 1 }
+  evidence: { save_plate_crop: true, save_vehicle_crop: true, jpeg_quality: 90 }
+  privacy:  { log_plate_text: false, retention_days: 90 }
+```
+
+| Key | Default | Notes |
+|---|---|---|
+| `enabled` | `false` | `false` starts no ANPR worker/retention thread and every `/api/plates*` or `/api/anpr*` route returns 404; preview, detection and ROI are unchanged. |
+| `profile` | `standard` | Reserved profile label (`lite`/`accurate`/`auto` arrive later). |
+| `detector.backend` | `fast_alpr` | `fast_alpr`, `mirage` or `fake`; imported lazily. |
+| `ocr.backend` | `fast_plate_ocr` | `fast_plate_ocr`, `rapidocr` or `fake`; imported lazily. |
+| `registry.dedupe_window_s` | `900` | Exact re-entry inside the window merges; near matches are only flagged. |
+| `registry.flag_edit_distance` | `1` | Edit distance that sets `possible_duplicate_of`; never auto-merges. |
+| `privacy.log_plate_text` | `false` | Plate text is never logged at INFO by the application. |
+| `privacy.retention_days` | `90` | Rows and evidence older than this are purged at startup and daily. |
+
+Relative paths (`data_dir`, `models/...`) resolve from the process working
+directory. The shipped file keeps `enabled: false` because detector/OCR choice
+and accuracy remain pending owner footage (see `docs/DECISIONS.md`).
 
 ---
 

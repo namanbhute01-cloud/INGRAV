@@ -398,7 +398,7 @@ discarded); they are classified `relaxed` or `none`, not silently dropped.
 - Detector and OCR exceptions are caught at the pipeline boundary, counted by
   exception type and converted into degraded observations. The pipeline keeps
   no unbounded queue and never logs plate text. Persistence, evidence writing
-  and event publication remain application concerns (P1.F).
+  and event publication remain application concerns (delivered in P1.F, D-033).
 - `config/anpr.yaml` still ships `enabled: false`; no real backend is wired into
   the application in P1.B.
 
@@ -458,8 +458,8 @@ discarded); they are classified `relaxed` or `none`, not silently dropped.
 - `anpr_core.main` provides `check`, `read`, `detect`, `run`, `benchmark` and
   `export`. The CLI reuses the same search-region, preprocessing, pipeline and
   aggregation code as the service; it is not a second implementation.
-- `run` uses one pseudo vehicle track covering the operator ROI until P1.F
-  wires real tracked vehicles. Module isolation (D-025) forbids importing
+- `run` uses one pseudo vehicle track covering the operator ROI; the live app
+  (P1.F, D-033) feeds real tracked vehicles instead. Module isolation (D-025) forbids importing
   `detection_core`, so this is explicitly non-production association and is
   documented in `docs/modules/MODULE_02.md`.
 - Benchmark labels require `file,plate_text`, with optional width, notes, plate
@@ -474,9 +474,43 @@ discarded); they are classified `relaxed` or `none`, not silently dropped.
   em dash means unmeasured rather than zero error.
 - `export` is read-only, uses `PRAGMA query_only`, and maps
   `best_plate_crop` to the documented `plate_crop_path`. The `plate_records`
-  schema, writer thread and API remain P1.F.
+  schema, writer thread and API were delivered in P1.F (D-033).
 - The P1.E owner-still run had no plate-text label and a 77 px plate below the
   80 px gate, so it is plumbing/qualitative only
   (`docs/reports/eval_anpr_fast_alpr_fast_plate_ocr_2026-12-06.md`). Default
   detector + OCR remains **undecided — pending footage**; `config/anpr.yaml`
   stays `enabled: false`.
+
+## D-033 — P1.F application integration: one writer, soft failure, explicit review
+
+**Status:** accepted (Phase 1 P1.F, 2026-12-07)
+
+- The registry uses one SQLite connection owned by an `anpr-plate-writer`
+  thread. Reads and writes are submitted to that thread, so inference threads
+  never touch SQLite; WAL mode keeps API reads responsive without a second
+  writer. The `(camera_id, track_id)` index is rebuilt from `plate_records` at
+  startup so a resumed track updates its row rather than duplicating it.
+- `write_reading` persists near matches as `possible_duplicate_of` and never
+  auto-merges them (D-029). Reviewer merges combine sightings, tracks, the
+  visibility window and the best evidence, keep the target's `text_final`, and
+  record `merge`/`unmerge` audit rows so the action is reversible.
+- `GET /api/plates` `from`/`to` are interval-overlap predicates
+  (`last_seen >= from`, `first_seen <= to`), not point-in-time comparisons; a
+  vehicle visible across the window boundary is returned.
+- Evidence is written only for conclusive readings under
+  `<data_dir>/evidence/plates/YYYY-MM-DD/<camera>/` and served through the
+  detail routes via a resolved-path check that rejects `..` and symlinks
+  outside the evidence root.
+- `anpr.enabled: false` starts no ANPR worker or retention thread, owns no
+  plate store and returns 404 from every `/api/plates*` and `/api/anpr*`
+  route; preview, detection, ROI and existing tests are unchanged. Storage,
+  migration or per-camera backend failure disables or narrows ANPR
+  (`anpr_health`, `worker_errors`) without stopping the camera application.
+- Retention runs at startup and once per day, deleting expired rows and their
+  evidence files (default 90 days). Plate text is never logged at INFO and the
+  health endpoint reports counters only; SSE payloads stay in the local
+  browser and carry the live row id/status so the UI can refresh.
+- The API and UI are local-only operator tools: list, detail with top-three
+  alternatives and audit, manual correction, merge/unmerge, CSV/JSONL export
+  and SSE refresh. Detector/OCR defaults remain undecided and
+  `config/anpr.yaml` stays `enabled: false` until P1.G measures owner footage.

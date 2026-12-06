@@ -166,6 +166,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `docs/reports/eval_anpr_fast_alpr_fast_plate_ocr_2026-12-06.md` (no accuracy
   claim; default “undecided — pending footage”) and the Module 02 section in
   `docs/BENCHMARKS.md`.
+- Module 02 P1.F application integration: numbered migration 1 creates
+  `plate_records`/`plate_audit`; `industrial_vision/anpr/store.py` is a
+  single-writer SQLite registry with restart index rebuild, exact-reentry
+  merge, near-match flagging (`possible_duplicate_of`), manual correction,
+  merge/unmerge, audit rows and CSV/JSONL export.
+- Bounded `AnprWorker` per camera, fed by the live detection
+  `result_callback`; frames are dropped oldest-first when the queue is full,
+  OCR/detector failures are counted, and evidence is written under
+  `data/evidence/plates/YYYY-MM-DD/<camera>/`.
+- Plate API: `GET /api/plates` (filters + cursor pagination), detail with
+  alternatives/audit/evidence URLs, `PATCH` correction, merge/unmerge,
+  `GET /api/plates/export.csv|.jsonl`, SSE `/api/stream/plates` and
+  `/api/anpr/health`; evidence routes are traversal- and symlink-safe.
+- Plates panel in the web UI: live SSE refresh, status/text/camera/date
+  filters, thumbnails, top-three correction alternatives, merge/unmerge and
+  export; unreadable/provisional rows are visually distinct.
+- Retention job purges expired rows and crops at startup and daily; plate text
+  is omitted from INFO logs; the health endpoint reports counters only.
+- Tests A-18…A-25 (17 integration tests): list/filter/paginate/detail/export,
+  correction audit, merge/unmerge, restart persistence, 50-way concurrency,
+  backend/storage/OCR failures, idle-queue survival, queue overflow,
+  privacy/purge including duplicate/merge references, unreadable shutdown
+  passes, traversal rejection and `anpr.enabled: false` unchanged behaviour.
+- `docs/modules/MODULE_02.md`, `docs/CONFIG.md`, `docs/INGRAV_PHASES.md`,
+  `README.md` and `docs/DECISIONS.md` updated for P1.F.
 
 ### Changed
 - Module 01 shares only the pure `ingrav_contracts` value objects and geometry
@@ -194,7 +219,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   confidence floor; YOLO remains selectable for comparison.
 
 ### Fixed
-- (none)
+- Engine ANPR wiring restored after an accidental checkout: `anpr_config`,
+  `event_bus` and `plate_store` constructor arguments are accepted again, so
+  `./start.sh` no longer fails with `TypeError`.
+- The ANPR worker no longer exits after one empty 250 ms queue poll; a slow
+  detector can now start feeding plates late without killing the worker
+  (regression test A-22 idle-gap case).
+- Plate list date filters now select rows whose `first_seen..last_seen` window
+  overlaps the requested range (previously the predicates were reversed).
+- Near-match readings now persist `possible_duplicate_of` instead of being
+  silently left unflagged; reviewer merges keep the target row's plate text.
+- Plate reads returning no row no longer trip an internal assertion, so
+  unknown ids return 404 instead of 500.
+- Queue overflow increments the ANPR `dropped` counter.
 
 ### Deprecated
 - (none)

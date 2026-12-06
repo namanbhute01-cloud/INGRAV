@@ -12,8 +12,9 @@ wires them together.
 **Current state:** S0–S3 of the application (preview, ROI editor, live
 vehicle detection with tracking and evidence crops), Module 01
 (`detection_core`), and Phase 0 foundation hardening. Module 02 (ANPR and the
-plate list) P1.A–P1.E (core, CLI, benchmark, visualisation) is complete
-standalone; persistence/API/UI wiring is next.
+plate list) P1.A–P1.F is complete: core, CLI, benchmark, visualisation,
+SQLite registry, API, UI and live app wiring. Accuracy validation is next and
+remains blocked on labelled owner footage.
 
 ## Modules
 
@@ -22,7 +23,7 @@ standalone; persistence/API/UI wiring is next.
 | App | `industrial_vision` | Web UI, API, orchestration, preview, stores | S0–S3 complete |
 | Contracts | `ingrav_contracts` | Pure types, geometry, clocks, interfaces | Phase 0 |
 | M01 | `detection_core` | Video input, ROI crop, YOLO/Mirage/fake backends, benchmark | complete |
-| M02 | `anpr_core` | Plate detect, OCR, validation, consensus, plate list | core + CLI complete; app wiring next |
+| M02 | `anpr_core` | Plate detect, OCR, validation, consensus, plate list | P1.A–P1.F complete; accuracy pending |
 | M03 | `tracking_core` | Backend-independent vehicle tracking | planned |
 | M04 | `event_core` | Trigger, FSM, dedup, evidence, event history | planned |
 | M05 | `cargo_core` | Cover/load observations for operator review | planned |
@@ -55,7 +56,7 @@ Stop with `./stop.sh`. Runtime state stays under `data/`:
 | Path | Purpose |
 |---|---|
 | `data/app.pid`, `data/app.log` | background process and JSON log |
-| `data/industrial_vision.db` | ROI, monitor and (later) plate/event tables |
+| `data/industrial_vision.db` | ROI, monitor and plate-registry tables |
 | `data/samples/` | local sample clips (not committed) |
 | `data/detectedstuff/` | accepted vehicle detection crops (not committed) |
 | `data/evidence/plates/` | plate evidence (not committed, Phase 1) |
@@ -184,7 +185,8 @@ tools/                  synthetic clip, model verifier, benchmarks/validation
   explicit track-exit event.
 - Event/FSM/history (M04) and cargo (M05) are not built.
 - ANPR accuracy is **unmeasured** until labelled owner footage exists; Module
-  02's first benchmark has one unlabelled owner still (latency only). The ANPR
-  module is not yet wired into the live application (P1.F).
+  02's first benchmark has one unlabelled owner still (latency only). The
+  registry, API, UI and live wiring are in place (P1.F); G-M02 remains open.
 - Plate text and vehicle images are personal-data-adjacent: keep storage local,
-  do not log plate text at INFO, and apply the retention policy.
+  do not log plate text at INFO, and apply the retention policy (90 days by
+  default; purged at startup and daily).

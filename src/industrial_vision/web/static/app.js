@@ -7,6 +7,14 @@ const state = {
   streamCameraId: null,
   retryTimer: null,
   lastHealth: null,
+  anprEnabled: false,
+  plates: [],
+  plateCursor: null,
+  plateRequestId: 0,
+  platesTimer: null,
+  plateMessageTimer: null,
+  plateStream: null,
+  plateRecord: null,
 };
 
 const MIN_SIZE = 0.05;
@@ -328,6 +336,7 @@ function updateHealth(health) {
   setText("stage-badge", `Stage ${health.stage || "S3"}`);
   setText("engine-status", health.status || "unknown");
   $("engine-status").classList.toggle("active", health.status === "ok");
+  updateAnprPanel(health.anpr);
 }
 
 /* ------------------------------------------------------------ ROI data */
@@ -925,6 +934,381 @@ async function saveMonitoring() {
 $("monitor-save").addEventListener("click", saveMonitoring);
 $("monitor-classes").addEventListener("input", (event) => {
   event.currentTarget.classList.toggle("error", !event.currentTarget.value.trim());
+});
+
+/* -------------------------------------------------------------- plates */
+
+function setPlateMessage(text, kind) {
+  const node = $("plates-message");
+  if (!node) return;
+  if (state.plateMessageTimer) {
+    clearTimeout(state.plateMessageTimer);
+    state.plateMessageTimer = null;
+  }
+  if (!text) {
+    node.hidden = true;
+    node.textContent = "";
+    node.classList.remove("error", "success");
+    return;
+  }
+  node.textContent = text;
+  node.hidden = false;
+  node.classList.toggle("error", kind === "error");
+  node.classList.toggle("success", kind === "success");
+  if (kind !== "error") {
+    state.plateMessageTimer = setTimeout(() => {
+      node.hidden = true;
+    }, 5000);
+  }
+}
+
+function updateAnprPanel(anpr) {
+  const enabled = Boolean(anpr && anpr.enabled);
+  if (enabled === state.anprEnabled) return;
+  state.anprEnabled = enabled;
+  $("plates-panel").hidden = !enabled;
+  if (!enabled) {
+    stopPlateStream();
+    state.plates = [];
+    state.plateCursor = null;
+    return;
+  }
+  loadPlates(true);
+  startPlateStream();
+}
+
+function formatDateTime(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString([], {
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+function plateFilterParams() {
+  const params = new URLSearchParams({ limit: "50" });
+  const query = $("plates-search").value.trim();
+  if (query) params.set("q", query);
+  const status = $("plates-status").value;
+  if (status) params.set("status", status);
+  const from = $("plates-from").value;
+  if (from) params.set("from", new Date(`${from}T00:00:00`).toISOString());
+  const to = $("plates-to").value;
+  if (to) params.set("to", new Date(`${to}T23:59:59.999`).toISOString());
+  return params;
+}
+
+async function loadPlates(reset) {
+  if (!state.anprEnabled) return;
+  const params = plateFilterParams();
+  if (!reset) {
+    if (!state.plateCursor) return;
+    params.set("before", String(state.plateCursor));
+  }
+  const requestId = ++state.plateRequestId;
+  try {
+    const payload = await requestJson(`/api/plates?${params.toString()}`);
+    if (requestId !== state.plateRequestId) return;
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    state.plates = reset ? items : state.plates.concat(items);
+    state.plateCursor = payload.next_before_plate_id ?? null;
+    setPlateMessage("", null);
+    renderPlates();
+  } catch (error) {
+    if (requestId !== state.plateRequestId) return;
+    setPlateMessage(String(error.message || error), "error");
+  }
+}
+
+function cropThumb(url, label) {
+  if (!url) {
+    const empty = document.createElement("span");
+    empty.className = "thumb-empty";
+    empty.textContent = "—";
+    return empty;
+  }
+  const image = document.createElement("img");
+  image.className = "plate-thumb";
+  image.src = `${url}?t=${Date.now()}`;
+  image.alt = label;
+  image.loading = "lazy";
+  return image;
+}
+
+function plateRow(record) {
+  const row = document.createElement("tr");
+  row.className = `plate-row status-${record.status || "unknown"}`;
+  row.tabIndex = 0;
+  row.title = "Open plate detail";
+  row.addEventListener("click", () => openPlateDialog(record.plate_id));
+  row.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openPlateDialog(record.plate_id);
+    }
+  });
+
+  const seen = document.createElement("td");
+  seen.className = "plate-seen";
+  seen.textContent = formatDateTime(record.last_seen);
+  row.appendChild(seen);
+
+  const text = document.createElement("td");
+  text.className = "plate-text";
+  text.textContent = record.text_final || "unreadable";
+  if (record.possible_duplicate_of) {
+    const flag = document.createElement("span");
+    flag.className = "dup-flag";
+    flag.textContent = `≈ #${record.possible_duplicate_of}`;
+    flag.title = "Possible duplicate; review before merging";
+    text.appendChild(flag);
+  }
+  row.appendChild(text);
+
+  const statusCell = document.createElement("td");
+  const badge = document.createElement("span");
+  badge.className = `plate-badge status-${record.status || "unknown"}`;
+  badge.textContent = record.status || "unknown";
+  statusCell.appendChild(badge);
+  row.appendChild(statusCell);
+
+  const confidence = document.createElement("td");
+  confidence.className = "plate-confidence";
+  confidence.textContent =
+    typeof record.confidence === "number" ? `${Math.round(record.confidence * 100)}%` : "—";
+  row.appendChild(confidence);
+
+  const vehicleClass = document.createElement("td");
+  vehicleClass.textContent = record.vehicle_class || "—";
+  row.appendChild(vehicleClass);
+
+  const sightings = document.createElement("td");
+  sightings.className = "plate-sightings";
+  sightings.textContent = String(record.sightings ?? 1);
+  row.appendChild(sightings);
+
+  const crops = document.createElement("td");
+  crops.className = "plate-crops";
+  crops.appendChild(cropThumb(record.plate_crop_url, "Plate crop"));
+  crops.appendChild(cropThumb(record.vehicle_crop_url, "Vehicle crop"));
+  row.appendChild(crops);
+
+  return row;
+}
+
+function renderPlates() {
+  const body = $("plates-body");
+  body.replaceChildren();
+  for (const record of state.plates) {
+    body.appendChild(plateRow(record));
+  }
+  const more = state.plateCursor ? "+" : "";
+  setText("plates-count", `${state.plates.length}${more} row${state.plates.length === 1 ? "" : "s"}`);
+  $("plates-empty").hidden = state.plates.length > 0;
+  const tableWrap = body.closest(".plate-table-wrap");
+  if (tableWrap) tableWrap.hidden = state.plates.length === 0;
+  $("plates-more").hidden = !state.plateCursor;
+}
+
+function setEvidenceImage(id, url) {
+  const image = $(id);
+  if (!image) return;
+  if (url) {
+    image.src = `${url}?t=${Date.now()}`;
+    image.hidden = false;
+  } else {
+    image.removeAttribute("src");
+    image.hidden = true;
+  }
+}
+
+async function openPlateDialog(plateId) {
+  try {
+    const record = await requestJson(`/api/plates/${plateId}`);
+    state.plateRecord = record;
+    setText("plate-dialog-title", `Plate #${record.plate_id}`);
+    setText("plate-dialog-status", record.status || "unknown");
+    setText("plate-dialog-first", formatDateTime(record.first_seen));
+    setText("plate-dialog-last", formatDateTime(record.last_seen));
+    setText("plate-dialog-camera", record.camera_id || "—");
+    setText("plate-dialog-sightings", String(record.sightings ?? 1));
+    setText("plate-dialog-auto", record.text_auto || "—");
+    setText(
+      "plate-dialog-duplicate",
+      record.possible_duplicate_of ? `#${record.possible_duplicate_of}` : "—",
+    );
+    $("plate-unmerge").hidden = !record.merged_into;
+    setEvidenceImage("plate-dialog-plate", record.plate_crop_url);
+    setEvidenceImage("plate-dialog-vehicle", record.vehicle_crop_url);
+
+    const alternatives = Array.isArray(record.alternatives) ? record.alternatives : [];
+    const field = $("plate-alternatives-field");
+    const container = $("plate-alternatives");
+    container.replaceChildren();
+    field.hidden = alternatives.length === 0;
+    for (const alternative of alternatives.slice(0, 3)) {
+      const label = document.createElement("label");
+      label.className = "plate-alt";
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = "plate-alternative";
+      radio.value = alternative.text;
+      radio.addEventListener("change", () => {
+        if (radio.checked) setInputValue("plate-edit-text", alternative.text);
+      });
+      const text = document.createElement("span");
+      text.textContent = `${alternative.text} · ${Math.round((alternative.confidence ?? 0) * 100)}%`;
+      label.append(radio, text);
+      container.appendChild(label);
+    }
+
+    setInputValue("plate-edit-text", record.text_final || "");
+    setInputValue("plate-edit-note", "");
+    setInputValue("plate-merge-into", "");
+
+    const audit = $("plate-audit");
+    audit.replaceChildren();
+    for (const entry of Array.isArray(record.audit) ? record.audit : []) {
+      const item = document.createElement("li");
+      item.textContent = `${formatDateTime(entry.ts)} · ${entry.action} · ${entry.actor}`;
+      if (entry.new_value) item.textContent += ` → ${entry.new_value}`;
+      audit.appendChild(item);
+    }
+
+    const dialog = $("plate-dialog");
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+  } catch (error) {
+    setPlateMessage(String(error.message || error), "error");
+  }
+}
+
+function closePlateDialog() {
+  const dialog = $("plate-dialog");
+  if (typeof dialog.close === "function") dialog.close();
+  else dialog.removeAttribute("open");
+  state.plateRecord = null;
+}
+
+async function savePlateCorrection() {
+  const record = state.plateRecord;
+  if (!record) return;
+  const text = $("plate-edit-text").value.trim();
+  if (!text) {
+    setPlateMessage("Enter a corrected plate text.", "error");
+    return;
+  }
+  try {
+    await requestJson(`/api/plates/${record.plate_id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text_final: text,
+        note: $("plate-edit-note").value.trim() || null,
+      }),
+    });
+    closePlateDialog();
+    await loadPlates(true);
+    setPlateMessage(`Plate #${record.plate_id} corrected.`, "success");
+  } catch (error) {
+    setPlateMessage(String(error.message || error), "error");
+  }
+}
+
+async function mergePlate() {
+  const record = state.plateRecord;
+  if (!record) return;
+  const target = Number($("plate-merge-into").value);
+  if (!Number.isInteger(target) || target < 1 || target === record.plate_id) {
+    setPlateMessage("Enter a different target plate id to merge into.", "error");
+    return;
+  }
+  try {
+    await requestJson(`/api/plates/${record.plate_id}/merge`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ into: target }),
+    });
+    closePlateDialog();
+    await loadPlates(true);
+    setPlateMessage(`Plate #${record.plate_id} merged into #${target}.`, "success");
+  } catch (error) {
+    setPlateMessage(String(error.message || error), "error");
+  }
+}
+
+async function unmergePlate() {
+  const record = state.plateRecord;
+  if (!record) return;
+  try {
+    await requestJson(`/api/plates/${record.plate_id}/unmerge`, { method: "POST" });
+    closePlateDialog();
+    await loadPlates(true);
+    setPlateMessage(`Plate #${record.plate_id} unmerged.`, "success");
+  } catch (error) {
+    setPlateMessage(String(error.message || error), "error");
+  }
+}
+
+function schedulePlateRefresh() {
+  if (state.platesTimer) return;
+  state.platesTimer = setTimeout(() => {
+    state.platesTimer = null;
+    loadPlates(true);
+  }, 500);
+}
+
+function startPlateStream() {
+  if (state.plateStream || !state.anprEnabled || typeof EventSource === "undefined") return;
+  const source = new EventSource("/api/stream/plates");
+  source.addEventListener("plate.updated", schedulePlateRefresh);
+  source.addEventListener("plate.confirmed", schedulePlateRefresh);
+  state.plateStream = source;
+}
+
+function stopPlateStream() {
+  if (!state.plateStream) return;
+  state.plateStream.close();
+  state.plateStream = null;
+}
+
+$("plates-refresh").addEventListener("click", () => loadPlates(true));
+$("plates-more").addEventListener("click", () => loadPlates(false));
+$("plates-status").addEventListener("change", () => loadPlates(true));
+$("plates-from").addEventListener("change", () => loadPlates(true));
+$("plates-to").addEventListener("change", () => loadPlates(true));
+$("plates-search").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    loadPlates(true);
+  }
+});
+$("plates-search").addEventListener("search", () => loadPlates(true));
+$("plates-export-csv").addEventListener("click", () => {
+  window.location.href = `/api/plates/export.csv?t=${Date.now()}`;
+});
+$("plates-export-jsonl").addEventListener("click", () => {
+  window.location.href = `/api/plates/export.jsonl?t=${Date.now()}`;
+});
+
+$("plate-save").addEventListener("click", savePlateCorrection);
+$("plate-merge").addEventListener("click", mergePlate);
+$("plate-unmerge").addEventListener("click", unmergePlate);
+$("plate-dialog-close").addEventListener("click", closePlateDialog);
+$("plate-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  savePlateCorrection();
+});
+$("plate-dialog").addEventListener("close", () => {
+  state.plateRecord = null;
+});
+$("plate-dialog").addEventListener("click", (event) => {
+  if (event.target === $("plate-dialog")) closePlateDialog();
 });
 
 /* --------------------------------------------------------------- poll */

@@ -222,7 +222,8 @@ repository reports 24 files at 100 %); the new ANPR pure modules must meet the
 4. **P1.E** CLI (`check`, `read`, `detect`, `run`, `export`), benchmark plumbing,
    visualisation, module docs; accuracy report marked pending owner labels.
 5. **P1.F** migrations for `plate_records`/`plate_audit`, store/export, bounded
-   ANPR worker, API, Plates panel, evidence serving, `anpr.enabled` switch.
+   ANPR worker, API, Plates panel, evidence serving, `anpr.enabled` switch
+   (complete).
 6. **P1.G** validation on the supplied clip; report qualitative results only;
    gate G-M02 stays open until labelled owner footage exists.
 

@@ -2,7 +2,7 @@
 
 **Source of truth:** `docs/INGRAV_ARCHITECTURE.md`
 **Execution plan:** `docs/INGRAV_OPENCODE_INSTRUCTIONS.md`
-**Current phase:** Phase 1 — Module 02 ANPR (P1.A–P1.E done; P1.F next).
+**Current phase:** Phase 1 — Module 02 ANPR (P1.A–P1.F done; P1.G validation next).
 
 Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[!]` blocked / needs owner.
 
@@ -84,14 +84,20 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[!]` blocked / 
   - [x] A-15/A-16/A-17 pass; report
     `docs/reports/eval_anpr_fast_alpr_fast_plate_ocr_2026-12-06.md`;
     default remains “undecided — pending footage”
-- [ ] P1.F Persistence, API, UI, app wiring
-  - [ ] `plate_records` / `plate_audit` migration
-  - [ ] `registry/store.py` + CSV/JSONL export
-  - [ ] bounded ANPR worker (drop-oldest) fed by the live worker
-  - [ ] evidence under `data/evidence/plates/YYYY-MM-DD/<camera>/`
-  - [ ] `/api/plates`, detail, PATCH, merge/unmerge, export, SSE, health
-  - [ ] Plates panel with thumbnails, filters, correction, live updates
-  - [ ] `anpr.enabled: false` leaves the app unchanged
+- [x] P1.F Persistence, API, UI, app wiring
+  - [x] `plate_records` / `plate_audit` migration (schema version 1)
+  - [x] `industrial_vision/anpr/store.py` single-writer SQLite registry +
+    CSV/JSONL export
+  - [x] bounded ANPR worker (drop-oldest, `anpr-<camera>` thread) fed from the
+    live detection `result_callback`
+  - [x] evidence under `data/evidence/plates/YYYY-MM-DD/<camera>/`
+  - [x] `/api/plates`, detail, PATCH, merge/unmerge, export, SSE, health
+  - [x] Plates panel with thumbnails, filters, correction dialog, merge/
+    unmerge, export and live SSE updates
+  - [x] `anpr.enabled: false` leaves the app unchanged (no ANPR threads or
+    routes); storage/backend failure disables ANPR without stopping video
+  - [x] A-18…A-25 pass; registry survives restart; retention purge at startup
+    and daily; plate text absent from INFO logs
 - [ ] P1.G Validation and G-M02
   - [ ] run on supplied clip; record detector/OCR versions and latency
   - [ ] owner-labelled crops/clips for real accuracy (blocked on owner)

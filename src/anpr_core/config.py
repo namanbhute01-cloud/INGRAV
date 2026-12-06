@@ -102,6 +102,7 @@ class ConsensusConfig(_StrictModel):
     min_weight: float = Field(default=1.2, ge=0.0)
     char_vote: bool = True
     buffer_cap: int = Field(default=40, ge=1)
+    stop_after_confirmed_extra: int = Field(default=2, ge=0)
 
 
 class RegistryConfig(_StrictModel):
