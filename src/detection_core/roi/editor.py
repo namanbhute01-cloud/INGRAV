@@ -13,7 +13,7 @@ import cv2
 
 from detection_core.roi.cropper import roi_from_pixels
 from detection_core.types import FrameImage, ROIConfig
-from industrial_vision.core.types import PRect
+from ingrav_contracts.types import PRect
 
 _WINDOW = "Module 01 ROI editor"
 _ROI_COLOUR = (70, 220, 110)

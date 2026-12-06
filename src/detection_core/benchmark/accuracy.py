@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from detection_core.types import Detection
-from industrial_vision.core.geometry import iou
-from industrial_vision.core.types import PRect
+from ingrav_contracts.geometry import iou
+from ingrav_contracts.types import PRect
 
 
 @dataclass(frozen=True, slots=True)

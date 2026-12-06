@@ -14,8 +14,8 @@ from detection_core.types import (
     ROIConfig,
     ensure_bgr,
 )
-from industrial_vision.core.geometry import clamp_to_frame
-from industrial_vision.core.types import PRect
+from ingrav_contracts.geometry import clamp_to_frame
+from ingrav_contracts.types import PRect
 
 
 def crop_frame(frame: FrameImage, roi: ROIConfig) -> CropResult:

@@ -16,7 +16,7 @@ from detection_core.types import (
     ROIConfig,
 )
 from detection_core.video.source import VideoSource
-from industrial_vision.core.geometry import choose_imgsz
+from ingrav_contracts.geometry import choose_imgsz
 
 LOGGER = logging.getLogger(__name__)
 

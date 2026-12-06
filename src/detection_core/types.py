@@ -17,8 +17,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from industrial_vision.core.geometry import normalised_to_pixels, padded_crop
-from industrial_vision.core.types import NRect, PRect
+from ingrav_contracts.geometry import normalised_to_pixels, padded_crop
+from ingrav_contracts.types import NRect, PRect
 
 FrameImage = NDArray[np.uint8]
 MaskImage = NDArray[np.uint8]
@@ -130,6 +130,11 @@ class Detection:
     def label(self) -> str:
         """Short UI label, e.g. ``truck 0.82``."""
         return f"{self.class_name} {self.conf:.2f}"
+
+    @property
+    def confidence(self) -> float:
+        """Alias used by the shared detection contract."""
+        return self.conf
 
     def translated(self, dx: int, dy: int) -> Detection:
         """Return a copy shifted by ``(dx, dy)`` pixels."""

@@ -9,7 +9,7 @@ from typing import cast
 import cv2
 
 from detection_core.types import Detection, DetectionResult, FrameImage, ROIConfig
-from industrial_vision.core.types import PRect
+from ingrav_contracts.types import PRect
 
 _ROI_COLOUR = (70, 220, 110)
 _CROP_COLOUR = (0, 170, 255)

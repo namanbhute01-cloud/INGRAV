@@ -11,6 +11,7 @@ dist/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.hypothesis/
 .coverage
 coverage.xml
 htmlcov/
@@ -26,6 +27,8 @@ data/*
 !data/samples/
 data/samples/*
 !data/samples/.gitkeep
+data/detectedstuff/
+data/evidence/
 
 # Model weights and datasets
 models/*

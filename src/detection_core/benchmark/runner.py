@@ -39,7 +39,7 @@ from detection_core.detection.base import BackendInfo, DetectionBackend
 from detection_core.roi import crop_frame, map_detections_to_frame
 from detection_core.types import DetectionResult, FrameImage, ROIConfig, ensure_bgr
 from detection_core.video import SourceKind, VideoSourceError, open_source
-from industrial_vision.core.geometry import choose_imgsz
+from ingrav_contracts.geometry import choose_imgsz
 
 LOGGER = logging.getLogger(__name__)
 

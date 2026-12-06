@@ -1,0 +1,152 @@
+# INGRAV — Build Plan and TODO
+
+**Source of truth:** `docs/INGRAV_ARCHITECTURE.md`
+**Execution plan:** `docs/INGRAV_OPENCODE_INSTRUCTIONS.md`
+**Current phase:** Phase 0 — foundation hardening, then Phase 1 — Module 02 ANPR.
+
+Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[!]` blocked / needs owner.
+
+---
+
+## Phase 0 — Foundation hardening (behaviour-preserving)
+
+- [~] P0.1 Inspect repository and write `docs/REPO_MAP.md`
+  - [x] Read app, M01, tests, config, docs, tools
+  - [x] Answer the six inspection questions
+  - [x] Record baseline: 331 tests, 83 % total coverage
+- [ ] P0.2 Extract `src/ingrav_contracts/`
+  - [ ] `types.py` (`Box`, `Detection`, `TrackedVehicle`, `FrameRef`, plate types)
+  - [ ] `geometry.py` and `clock.py` (move pure implementation)
+  - [ ] `interfaces/` (`Detector`, `PlateDetector`, `PlateOcr`, `VehicleTracker`, `Clock`)
+  - [ ] Re-export shims in `industrial_vision.core.*`
+  - [ ] `detection_core` imports only `ingrav_contracts`
+- [ ] P0.3 Architecture tests
+  - [ ] `tests/architecture/test_import_boundaries.py` (AST)
+  - [ ] `tests/architecture/test_contracts_conformance.py` (detection backends)
+- [ ] P0.4 Repository hygiene
+  - [ ] Numbered SQLite migration runner + `schema_migrations`
+  - [ ] `.github/workflows/ci.yml` with path-filtered jobs
+  - [ ] `models/manifest.yaml` + `tools/verify_models.py`
+  - [ ] `.gitignore` audit
+  - [ ] README retitled INGRAV with module table + roadmap
+  - [ ] `docs/DECISIONS.md` entries
+- [ ] G-P0: 331+ tests green, ruff/mypy clean, `./start.sh` unchanged, report
+
+## Phase 1 — Module 02 `anpr_core` + plate list
+
+- [ ] P1.A Pure core
+  - [ ] `types.py`, `config.py`, `config/anpr.yaml`
+  - [ ] `text/normalize.py` (A-01)
+  - [ ] `text/formats_in.py` + `data/in_state_codes.yaml` (A-02)
+  - [ ] positional confusable correction (A-03)
+  - [ ] `quality/metrics.py` + `quality/gate.py` (A-04)
+  - [ ] `aggregate/consensus.py` + `aggregate/aggregator.py` (A-05/A-06)
+  - [ ] `registry/merge.py` (A-07)
+  - [ ] `scheduler.py` (A-08)
+  - [ ] config validation (A-09)
+- [ ] P1.B Interfaces, fakes, search region, preprocessing
+  - [ ] `detect/{base,fake,registry}.py`
+  - [ ] `ocr/{base,fake,registry}.py`
+  - [ ] `search/region.py` (A-11)
+  - [ ] `preprocess/` (A-12)
+  - [ ] `pipeline.py` + `AnprService` (A-13)
+  - [ ] plate↔vehicle association (A-14)
+  - [ ] A-10 conformance suite
+- [ ] P1.C Real plate detectors
+  - [ ] fast-alpr ONNX detector (MIT; candidate)
+  - [ ] Mirage open-vocabulary detector (zero-training baseline)
+  - [ ] optional YOLO plate detector, only with supplied weights
+  - [ ] model manifest entries + provenance
+- [ ] P1.D Real OCR backends
+  - [ ] fast-plate-ocr (MIT; candidate)
+  - [ ] RapidOCR (Apache-2.0; candidate)
+  - [ ] optional PaddleOCR
+- [ ] P1.E CLI, benchmark, visualisation
+  - [ ] `main.py` commands (`check`, `read`, `detect`, `run`, `export`)
+  - [ ] benchmark runner + labels parser + CER/exact-match
+  - [ ] A/B toggles (CLAHE, vertical band, OCR variant)
+  - [ ] `docs/modules/MODULE_02.md`
+  - [ ] report marked “qualitative/pending owner footage” until labels exist
+- [ ] P1.F Persistence, API, UI, app wiring
+  - [ ] `plate_records` / `plate_audit` migration
+  - [ ] `registry/store.py` + CSV/JSONL export
+  - [ ] bounded ANPR worker (drop-oldest) fed by the live worker
+  - [ ] evidence under `data/evidence/plates/YYYY-MM-DD/<camera>/`
+  - [ ] `/api/plates`, detail, PATCH, merge/unmerge, export, SSE, health
+  - [ ] Plates panel with thumbnails, filters, correction, live updates
+  - [ ] `anpr.enabled: false` leaves the app unchanged
+- [ ] P1.G Validation and G-M02
+  - [ ] run on supplied clip; record detector/OCR versions and latency
+  - [ ] owner-labelled crops/clips for real accuracy (blocked on owner)
+  - [ ] G-M02 report; tag `anpr-v0.1.0` only if the gate passes
+
+## Phase 2 — Module 03 `tracking_core`
+
+- [ ] Contracts `VehicleTracker`, fake tracker
+- [ ] IoU + Kalman two-stage tracker, sparse-frame tuning
+- [ ] optional ByteTrack wrapper (lazy)
+- [ ] reset semantics on ROI/source change
+- [ ] benchmark: ID switches, fragmentation, continuity
+- [ ] app wiring replaces the IoU stopgap
+- [ ] `docs/modules/MODULE_03.md`, `config/tracking.yaml`
+- [ ] G-M03
+
+## Phase 3 — Module 04 `event_core`
+
+- [ ] pure trigger + FSM (V0.1 §7)
+- [ ] event manager: dedupe, merge, close reasons, best frame
+- [ ] full-frame evidence `first.jpg`, `best.jpg`, clean `crop.jpg`
+- [ ] events/evidence tables, search, audit, retention
+- [ ] link `plate_id` ↔ `event_id`; Events UI
+- [ ] replay validator vs ground truth
+- [ ] `docs/modules/MODULE_04.md`, `config/events.yaml`
+- [ ] G-M04
+
+## Phase 4 — Module 05 `cargo_core`
+
+- [ ] `CargoObservation` contracts
+- [ ] HSV colour classifier + coverage
+- [ ] `CargoSegmenter` interface + fake + real lazy backend
+- [ ] inspection zone + multi-frame aggregation + evidence
+- [ ] operator review UI (confirm/override, audited)
+- [ ] benchmark/report, `docs/modules/MODULE_05.md`, `config/cargo.yaml`
+- [ ] G-M05
+
+## Phase 5 — Module 06 `integration_core`
+
+- [ ] PO/delivery/weighment/verdict contracts
+- [ ] CSV `PoSource`, weighbridge adapters from captured samples
+- [ ] link weighment ↔ event by plate/time; review queue
+- [ ] declarative YAML rules → PASS/REVIEW/EXCEPTION
+- [ ] operator verification workflow + audit
+- [ ] `docs/modules/MODULE_06.md`, `config/integration.yaml`
+- [ ] G-M06
+
+## Phase 6 — Hardware adaptivity
+
+- [ ] hardware probe + tier rules
+- [ ] model-profile resolution `(role, profile, runtime)`
+- [ ] runtime governor downshift/upshift with hysteresis
+- [ ] ONNX/OpenVINO/TensorRT export tooling
+- [ ] `/metrics`, chaos tests, soak
+- [ ] gate: downshift < 60 s, stay up, recover, 30-min soak clean
+
+## Phase 7 — Hardening and release
+
+- [ ] auth/roles/TLS, retention and purge, backup/restore
+- [ ] CPU/CUDA packaging, clean-install < 30 min
+- [ ] 2-hour soak, final `docs/VALIDATION` + synopsis report
+- [ ] tag `v1.0.0` when agreed
+
+---
+
+## Owner decisions needed (do not block Phase 0)
+
+1. Plate weights: fine-tune on owner footage, or adopt a licensed pretrained
+   model? Current candidates: fast-alpr (MIT, ONNX) and Mirage (open vocab).
+2. Plate-list scope: trucks only, or cars/buses/two-wheelers too?
+3. Dedupe window (default 15 min) and retention (default 90 days).
+4. Who may edit/merge/export plate records?
+5. Are all plates Indian formats, or are foreign/temporary/defence plates
+   expected? The supplied clip is European; generic plates are kept, never
+   discarded.

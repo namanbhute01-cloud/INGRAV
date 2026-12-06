@@ -299,3 +299,84 @@ These numbers confirm the S3 gate "live boxes appear only inside the padded
 crop" is plumbed end to end, but also confirm that a 15 s-per-frame backend
 cannot deliver real-time overlays; the operator UI keeps showing boxes for the
 last accepted inference until the next sample completes.
+
+## D-023 — Keep `src/<name>_core/` packages; do not move to `modules/`
+
+**Status:** accepted (Phase 0, 2026-12-06)
+
+The repository already ships importable, pip-installable packages under `src/`.
+Moving to a `modules/<name>/src` tree would break imports, tests, scripts and
+the existing CLI for no gain in isolation. The INGRAV module boundaries are
+enforced with one package per module, a shared contracts package and an
+automated import-boundary test instead.
+
+## D-024 — `ingrav_contracts` is the only shared dependency; old imports are shims
+
+**Status:** accepted (Phase 0, 2026-12-06)
+
+The pure value objects, geometry and clocks moved from
+`industrial_vision.core.*` to `src/ingrav_contracts/`. The old modules remain as
+re-export shims so application code and tests keep their public imports.
+`detection_core` now imports `ingrav_contracts` only, which removes the
+application dependency that existed before Phase 0.
+
+Plate contracts (`PlateObservation`, `PlateReading`, `PlateRecord`,
+`PlateStatus`, `PlateQuality`, `PlateDetection`, `OcrResult`) and the
+`PlateDetector` / `PlateOcr` / `VehicleTracker` / `EventSink` interfaces live in
+the same package. Timestamps are timezone-aware UTC; coordinates remain
+full-frame pixels unless a type says otherwise.
+
+## D-025 — Module isolation is enforced, not just documented
+
+**Status:** accepted (Phase 0, 2026-12-06)
+
+`tests/architecture/test_import_boundaries.py` scans every module with `ast`:
+
+- contracts import only the standard library and NumPy;
+- no module imports the application or another module;
+- heavy runtimes (`ultralytics`, `torch`, `cactus`, `onnxruntime`, `paddle`,
+  `fast_alpr`, `fast_plate_ocr`, `rapidocr_onnxruntime`, …) appear only in the
+  implementation files that need them, never in base/fake/registry modules.
+
+This replaces review-only discipline with a test that fails in CI.
+
+## D-026 — Numbered SQLite migrations for new tables
+
+**Status:** accepted (Phase 0, 2026-12-06)
+
+Existing ROI tables are still created by `ROIStore` for behaviour compatibility.
+New tables go through `industrial_vision.storage.migrations.apply_migrations`,
+which records versions in `schema_migrations` and applies each migration in one
+transaction. Plate tables are the first users. This keeps upgrades explicit and
+rollback-safe without rewriting the working ROI store.
+
+## D-027 — Model manifest and weight policy
+
+**Status:** accepted (Phase 0, 2026-12-06)
+
+`models/manifest.yaml` records role, backend, version, licence, provenance,
+input policy, evaluation-report link and status (`candidate` / `default` /
+`retired`) for every model. Weights are never committed. `tools/verify_models.py`
+checks hashes, required files, duplicate ids and report links; a model cannot be
+`default` without a hash and a report. Runtime-managed models (fast-alpr,
+Mirage) have `file: null` and remain `candidate` until measured on owner data.
+
+## D-028 — ANPR backend candidates are measured, not assumed
+
+**Status:** proposed (Phase 1, 2026-12-06)
+
+Module 02 starts with two replaceable real candidates behind `PlateDetector` /
+`PlateOcr`:
+
+- **fast-alpr / fast-plate-ocr** (MIT code; ONNX plate detector + plate-specific
+  OCR). It is the practical CPU path and is the development default while
+  Indian-plate accuracy is unmeasured.
+- **Mirage** open-vocabulary plate prompt (Apache-2.0 runtime). Zero training,
+  but ≈ 15 s/frame on this laptop and small-plate accuracy is unknown.
+- **RapidOCR** (Apache-2.0) is an OCR comparison candidate.
+
+No accuracy or speed claim is made from the bundled sample clip beyond what the
+Phase 1 report records. A model becomes `default` only after the G-M02
+evaluation on labelled owner footage; until then the report says
+"undecided — pending footage". Non-standard/foreign plates are kept (never
+discarded); they are classified `relaxed` or `none`, not silently dropped.

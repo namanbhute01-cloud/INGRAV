@@ -18,7 +18,7 @@ from detection_core.detection.base import (
     canonical_class,
 )
 from detection_core.types import Detection, FrameImage
-from industrial_vision.core.types import PRect
+from ingrav_contracts.types import PRect
 
 LOGGER = logging.getLogger(__name__)
 
