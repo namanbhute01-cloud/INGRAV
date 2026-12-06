@@ -147,6 +147,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `docs/reports/eval_anpr_ocr_2026-12-06.md` (plumbing/qualitative only; no
   accuracy claim). Both candidates read an owner plate crop; the text is not
   recorded in the report.
+- Module 02 P1.E standalone CLI (`src/anpr_core/main.py`): `check`, `read`,
+  `detect`, `run`, `benchmark` and `export`, with `--json`, annotated output,
+  plate CSV/JSON and explicit failure codes. `run` is documented as a single
+  pseudo-track harness until P1.F wires real vehicle tracks.
+- Module 02 benchmark package: labels parser (optional box/vehicle/scenario
+  columns, negative and unlabelled-text semantics), exact-match, CER, vote
+  metrics, detector recall/precision, `too_small`, p50/p95 latency, cold start,
+  RSS/peak RSS and CPU cores; JSON + Markdown reports and CLAHE/vertical-band/
+  OCR-variant A/B cases.
+- Headless ANPR renderer (ROI, search box, plate box, text/status) and
+  read-only CSV/JSONL registry export (`PRAGMA query_only`; maps
+  `best_plate_crop` to `plate_crop_path`).
+- Tests A-15/A-16/A-17 plus renderer/export coverage: benchmark runner with
+  fakes, CLI smoke for all six commands, labels/accuracy maths and read-only
+  export.
+- `docs/modules/MODULE_02.md`, P1.E owner-still benchmark report
+  `docs/reports/eval_anpr_fast_alpr_fast_plate_ocr_2026-12-06.md` (no accuracy
+  claim; default “undecided — pending footage”) and the Module 02 section in
+  `docs/BENCHMARKS.md`.
 
 ### Changed
 - Module 01 shares only the pure `ingrav_contracts` value objects and geometry

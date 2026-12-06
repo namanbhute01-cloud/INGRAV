@@ -2,7 +2,7 @@
 
 **Source of truth:** `docs/INGRAV_ARCHITECTURE.md`
 **Execution plan:** `docs/INGRAV_OPENCODE_INSTRUCTIONS.md`
-**Current phase:** Phase 1 — Module 02 ANPR (P1.A–P1.D done; P1.E next).
+**Current phase:** Phase 1 — Module 02 ANPR (P1.A–P1.E done; P1.F next).
 
 Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[!]` blocked / needs owner.
 
@@ -74,12 +74,16 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[!]` blocked / 
   - [x] Exit: both runnable OCRs pass the opt-in A-10 suite and read an owner
     plate crop; report in `docs/reports/eval_anpr_ocr_2026-12-06.md`; no
     accuracy claim
-- [ ] P1.E CLI, benchmark, visualisation
-  - [ ] `main.py` commands (`check`, `read`, `detect`, `run`, `export`)
-  - [ ] benchmark runner + labels parser + CER/exact-match
-  - [ ] A/B toggles (CLAHE, vertical band, OCR variant)
-  - [ ] `docs/modules/MODULE_02.md`
-  - [ ] report marked “qualitative/pending owner footage” until labels exist
+- [x] P1.E CLI, benchmark, visualisation
+  - [x] `main.py` commands (`check`, `read`, `detect`, `run`, `export`,
+    `benchmark`)
+  - [x] benchmark runner + labels parser + CER/exact-match + resource metrics
+  - [x] A/B toggles (CLAHE, vertical band, OCR variant)
+  - [x] `docs/modules/MODULE_02.md`
+  - [x] report marked “qualitative/pending owner footage” until labels exist
+  - [x] A-15/A-16/A-17 pass; report
+    `docs/reports/eval_anpr_fast_alpr_fast_plate_ocr_2026-12-06.md`;
+    default remains “undecided — pending footage”
 - [ ] P1.F Persistence, API, UI, app wiring
   - [ ] `plate_records` / `plate_audit` migration
   - [ ] `registry/store.py` + CSV/JSONL export

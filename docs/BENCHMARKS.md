@@ -119,6 +119,74 @@ The same live path on the bundled recorded clip (`data/samples/sample.mp4`)
 reached `running` with backend `mirage`. YOLO remains selectable through
 `DETECTION_BACKEND=yolo` for comparison.
 
+---
+
+# Module 02 — ANPR (P1.E)
+
+**Measured:** 2026-12-06 · **Status:** plumbing/qualitative only — **no accuracy
+claim**. Full report:
+[`docs/reports/eval_anpr_fast_alpr_fast_plate_ocr_2026-12-06.md`](reports/eval_anpr_fast_alpr_fast_plate_ocr_2026-12-06.md).
+
+**Dataset:** one owner still (`data/detectedstuff/CAM_01/bus_10_10603.jpg`,
+ignored by git), 262×323 px, with one supplied plate box `(137, 298, 214, 320)`
+= 77×22 px and **no plate-text label**. The plate is below the 80 px
+legible-width gate. Each case ran once, so p50 and p95 are the same sample.
+
+**Hardware:** Intel Celeron N4500 (2 physical / 2 logical cores), 7.6 GB RAM,
+no GPU, Linux x86_64, Python 3.12.3, OpenCV 5.1.0, NumPy 2.5.4.
+
+**Versions:** `fast-alpr` 0.4.0 / `open-image-models` 0.6.0,
+`fast-plate-ocr` 1.1.0, `rapidocr-onnxruntime` 1.4.4, `onnxruntime` 1.32.0.
+
+## Detector cases (one still)
+
+| Detector | Variant | Cold start (s) | p50 (ms) | Predictions | Precision* |
+|---|---|---:|---:|---:|---:|
+| fast-alpr | full frame | 0.14 | 161.2 | 1 | 1/1 |
+| fast-alpr | vertical band [0.3, 1.0] | 0.11 | 140.2 | 1 | 1/1 |
+| Mirage | full frame | 1.62 | 14168.7 | 1 | 1/1 |
+| Mirage | vertical band [0.3, 1.0] | 1.21 | 14856.6 | 1 | 1/1 |
+
+\* Precision against the single supplied box. This is a sanity check, not a
+precision estimate; recall is unmeasured because no label carries text.
+
+## OCR cases (one plate crop)
+
+| OCR | Preprocess p50 (ms) | OCR p50 (ms) | Cold start (s) | Text labels |
+|---|---:|---:|---:|---:|
+| fast-plate-ocr `cct-xs-v2-global-model` | 4.3 | 15.3 | 0.23 | 0 |
+| fast-plate-ocr + CLAHE | 100.9 | 14.7 | 0.06 | 0 |
+| RapidOCR | 2.9 | 419.0 | 0.44 | 0 |
+| RapidOCR + CLAHE | 3.4 | 449.5 | 0.20 | 0 |
+
+## Honest interpretation
+
+- **No accuracy numbers.** There is no labelled plate text anywhere in the
+  repository, so exact-match, CER, post-vote accuracy and detection recall are
+  unmeasured. The report's `—` entries mean "no text label", not zero error.
+- **Latency order is clear.** fast-alpr is ≈0.14–0.16 s per frame
+  (inference-only) on this laptop; Mirage is ≈14.2–14.9 s, so Mirage is not a
+  realtime ANPR candidate here. fast-plate-ocr is ≈15 ms per crop; RapidOCR is
+  ≈0.42–0.45 s.
+- **CLAHE is not judged from this run.** The 100.9 ms preprocessing sample is
+  the first CLAHE call; a single first-use measurement cannot separate
+  initialisation cost from steady-state cost. Re-run with ≥30 crops before
+  choosing a default.
+- **The 80 px gate matters.** This owner plate is 77 px wide, below the gate.
+  Even with a text label the pass would be `too_small`; that is a
+  camera/ROI-placement finding, not an OCR result.
+- **Default detector + OCR: undecided — pending footage.** `config/anpr.yaml`
+  stays `enabled: false`. P1.E proves the CLI, labels parser, A/B plumbing,
+  renderer, export path and report writer work on real backends.
+
+## Reproduce
+
+See the report's "Reproduce" section for the exact labels CSV and command. The
+owner still is ignored, so the command is reproducible only on a machine that
+has it; the deterministic fake path is covered by
+`tests/anpr/test_anpr_benchmark.py`.
+
+
 ## Reproduce
 
 ```bash

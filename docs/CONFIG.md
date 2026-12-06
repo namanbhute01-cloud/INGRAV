@@ -231,7 +231,7 @@ two thresholds is neither entering nor exiting, so the state does not flap.
 
 | Key | Default | Notes |
 |---|---|---|
-| `enabled` | `false` | S5 only; plate detection and OCR are not built yet. |
+| `enabled` | `false` | Module 02 ANPR is implemented standalone (`config/anpr.yaml`) but not yet wired into the app (P1.F). Keep `false` until labels and measurements exist. |
 
 ---
 

@@ -450,3 +450,33 @@ discarded); they are classified `relaxed` or `none`, not silently dropped.
 - PaddleOCR was not installed and is not required while two candidates are
   runnable. If it is added later it must pass the same A-10 and benchmark
   protocol before being considered for `default`.
+
+## D-032 — P1.E CLI/benchmark stay qualitative until labelled footage exists
+
+**Status:** accepted (Phase 1 P1.E, 2026-12-06)
+
+- `anpr_core.main` provides `check`, `read`, `detect`, `run`, `benchmark` and
+  `export`. The CLI reuses the same search-region, preprocessing, pipeline and
+  aggregation code as the service; it is not a second implementation.
+- `run` uses one pseudo vehicle track covering the operator ROI until P1.F
+  wires real tracked vehicles. Module isolation (D-025) forbids importing
+  `detection_core`, so this is explicitly non-production association and is
+  documented in `docs/modules/MODULE_02.md`.
+- Benchmark labels require `file,plate_text`, with optional width, notes, plate
+  box, vehicle box, vehicle id and scenario. A plate box with empty text is
+  detection-only; a text-labelled crop without a box is OCR-only; negative
+  frames count against detector precision. Duplicate files and unknown columns
+  are rejected.
+- A/B toggles are `--clahe off|on|both`, `--band off|on|both` (plus
+  `--vertical-band`), repeated `--variant`, and repeated `--ocr`/`--detector`.
+  Every case replays the identical decoded array; the report never averages
+  different inputs. Accuracy is reported only where text labels exist, and an
+  em dash means unmeasured rather than zero error.
+- `export` is read-only, uses `PRAGMA query_only`, and maps
+  `best_plate_crop` to the documented `plate_crop_path`. The `plate_records`
+  schema, writer thread and API remain P1.F.
+- The P1.E owner-still run had no plate-text label and a 77 px plate below the
+  80 px gate, so it is plumbing/qualitative only
+  (`docs/reports/eval_anpr_fast_alpr_fast_plate_ocr_2026-12-06.md`). Default
+  detector + OCR remains **undecided — pending footage**; `config/anpr.yaml`
+  stays `enabled: false`.

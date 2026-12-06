@@ -36,7 +36,7 @@ models:
     source: "https://github.com/ankandrew/fast-alpr"
     trained_on: "public license-plate datasets (see model card)"
     input: { imgsz_min: 320, imgsz_max: 640 }
-    eval_report: null
+    eval_report: docs/reports/eval_anpr_fast_alpr_fast_plate_ocr_2026-12-06.md
     conformance_report: docs/reports/eval_anpr_detectors_2026-12-06.md
     status: candidate
     required: false
@@ -51,7 +51,7 @@ models:
     source: "https://github.com/cactus-compute/cactus"
     trained_on: "open-vocabulary vision model; plate labels selected from output"
     input: { imgsz_min: 320, imgsz_max: 640 }
-    eval_report: null
+    eval_report: docs/reports/eval_anpr_fast_alpr_fast_plate_ocr_2026-12-06.md
     conformance_report: docs/reports/eval_anpr_detectors_2026-12-06.md
     status: candidate
     required: false
@@ -66,7 +66,7 @@ models:
     source: "https://github.com/ankandrew/fast-plate-ocr"
     trained_on: "global plate crops (see model card)"
     input: { height: 64, width: 128, colour: RGB }
-    eval_report: null
+    eval_report: docs/reports/eval_anpr_fast_alpr_fast_plate_ocr_2026-12-06.md
     conformance_report: docs/reports/eval_anpr_ocr_2026-12-06.md
     status: candidate
     required: false
@@ -81,7 +81,7 @@ models:
     source: "https://github.com/RapidAI/RapidOCR"
     trained_on: "general scene text (not plate-specific)"
     input: { height: 48 }
-    eval_report: null
+    eval_report: docs/reports/eval_anpr_fast_alpr_fast_plate_ocr_2026-12-06.md
     conformance_report: docs/reports/eval_anpr_ocr_2026-12-06.md
     status: candidate
     required: false

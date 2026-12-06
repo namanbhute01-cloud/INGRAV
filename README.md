@@ -12,7 +12,8 @@ wires them together.
 **Current state:** S0–S3 of the application (preview, ROI editor, live
 vehicle detection with tracking and evidence crops), Module 01
 (`detection_core`), and Phase 0 foundation hardening. Module 02 (ANPR and the
-plate list) is in progress.
+plate list) P1.A–P1.E (core, CLI, benchmark, visualisation) is complete
+standalone; persistence/API/UI wiring is next.
 
 ## Modules
 
@@ -21,7 +22,7 @@ plate list) is in progress.
 | App | `industrial_vision` | Web UI, API, orchestration, preview, stores | S0–S3 complete |
 | Contracts | `ingrav_contracts` | Pure types, geometry, clocks, interfaces | Phase 0 |
 | M01 | `detection_core` | Video input, ROI crop, YOLO/Mirage/fake backends, benchmark | complete |
-| M02 | `anpr_core` | Plate detect, OCR, validation, consensus, plate list | in progress |
+| M02 | `anpr_core` | Plate detect, OCR, validation, consensus, plate list | core + CLI complete; app wiring next |
 | M03 | `tracking_core` | Backend-independent vehicle tracking | planned |
 | M04 | `event_core` | Trigger, FSM, dedup, evidence, event history | planned |
 | M05 | `cargo_core` | Cover/load observations for operator review | planned |
@@ -151,7 +152,7 @@ src/ingrav_contracts/   pure shared types, geometry, clocks, interfaces
 src/industrial_vision/  application: web, engine, ROI, live detection, stores
 src/detection_core/     Module 01: video, ROI, backends, benchmark, CLI
 src/anpr_core/          Module 02: plate detection, OCR, consensus, registry
-config/                 app.yaml, cameras.yaml, (later) anpr.yaml
+config/                 app.yaml, cameras.yaml, anpr.yaml
 data/                   runtime DB, evidence and samples (not committed)
 docs/                   architecture, phases, repo map, decisions, modules
 models/                 model manifest; weights never committed
@@ -166,6 +167,7 @@ tools/                  synthetic clip, model verifier, benchmarks/validation
 - [`docs/INGRAV_PHASES.md`](docs/INGRAV_PHASES.md) — live TODO by phase
 - [`docs/REPO_MAP.md`](docs/REPO_MAP.md) — file map and Phase 0 inspection
 - [`docs/MODULE_01.md`](docs/MODULE_01.md) — universal detection core
+- [`docs/modules/MODULE_02.md`](docs/modules/MODULE_02.md) — ANPR core, CLI and benchmark
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — measured backend comparison
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — decisions and deviations
 - [`docs/CONFIG.md`](docs/CONFIG.md) — configuration reference
@@ -181,7 +183,8 @@ tools/                  synthetic clip, model verifier, benchmarks/validation
 - The IoU tracker is a stopgap until M03; it has no Kalman motion model and no
   explicit track-exit event.
 - Event/FSM/history (M04) and cargo (M05) are not built.
-- ANPR accuracy and speed are **unmeasured** until Module 02's report exists;
-  real Indian-plate footage is still required.
+- ANPR accuracy is **unmeasured** until labelled owner footage exists; Module
+  02's first benchmark has one unlabelled owner still (latency only). The ANPR
+  module is not yet wired into the live application (P1.F).
 - Plate text and vehicle images are personal-data-adjacent: keep storage local,
   do not log plate text at INFO, and apply the retention policy.
