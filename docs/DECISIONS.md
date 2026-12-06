@@ -401,3 +401,30 @@ discarded); they are classified `relaxed` or `none`, not silently dropped.
   and event publication remain application concerns (P1.F).
 - `config/anpr.yaml` still ships `enabled: false`; no real backend is wired into
   the application in P1.B.
+
+## D-030 — P1.C detector wiring: fast-alpr and Mirage are candidates
+
+**Status:** accepted (Phase 1 P1.C, 2026-12-06)
+
+- `FastAlprPlateDetector` wraps the MIT-licensed fast-alpr ONNX detector via
+  `open-image-models` (lazy import, fixed model resolution, `imgsz` ignored).
+  It is the practical CPU candidate and is the development default in
+  `config/anpr.yaml`, but remains `candidate` until the G-M02 evaluation.
+- `MiragePlateDetector` runs the existing Cactus runtime through its public
+  `Mirage` API. Its open-vocabulary labels are filtered to plate synonyms
+  (`license plate`, `number plate`, `registration plate`, …); boxes are mapped
+  from the 0–1000 crop-relative scale. It is a zero-training baseline only,
+  and its ~34 s warm inference on the development laptop rules it out for live
+  frames here.
+- Both adapters translate runtime failures into `DetectorError`, which the
+  pipeline already counts and degrades. Neither logs plate text or writes
+  evidence.
+- The opt-in A-10 suite passed for both runnable backends on 2026-12-06
+  (`docs/reports/eval_anpr_detectors_2026-12-06.md`). This is plumbing and
+  qualitative box plausibility only; there is no labelled Indian-plate data,
+  so no accuracy or realtime claim is made.
+- No Ultralytics plate weights were supplied, so `detect/yolo_plate.py` was not
+  added. The owner options remain: (a) supply/authorise Indian-plate weights
+  for a fine-tuned YOLO backend, or (b) continue with the fast-alpr ONNX
+  candidate. Weights must be recorded in `models/manifest.yaml` with licence,
+  source and hash before becoming `default`.

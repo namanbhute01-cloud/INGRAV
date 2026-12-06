@@ -33,6 +33,7 @@ data/evidence/
 # Model weights and datasets
 models/*
 !models/.gitkeep
+!models/manifest.yaml
 *.pt
 *.onnx
 *.engine

@@ -2,7 +2,7 @@
 
 **Source of truth:** `docs/INGRAV_ARCHITECTURE.md`
 **Execution plan:** `docs/INGRAV_OPENCODE_INSTRUCTIONS.md`
-**Current phase:** Phase 1 — Module 02 ANPR (P1.A/P1.B done; P1.C next).
+**Current phase:** Phase 1 — Module 02 ANPR (P1.A–P1.C done; P1.D next).
 
 Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[!]` blocked / needs owner.
 
@@ -56,11 +56,16 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[!]` blocked / 
   - [x] Exit: A-10…A-14 pass; fake end-to-end produces a confirmed plate
     reading; backend failures counted and degraded; 164 ANPR tests, 96 %
     `anpr_core` coverage
-- [ ] P1.C Real plate detectors
-  - [ ] fast-alpr ONNX detector (MIT; candidate)
-  - [ ] Mirage open-vocabulary detector (zero-training baseline)
-  - [ ] optional YOLO plate detector, only with supplied weights
-  - [ ] model manifest entries + provenance
+- [x] P1.C Real plate detectors
+  - [x] fast-alpr ONNX detector (MIT; candidate)
+  - [x] Mirage open-vocabulary detector (zero-training baseline)
+  - [!] optional YOLO plate detector — blocked: no plate weights supplied;
+    options recorded in `docs/DECISIONS.md`
+  - [x] model manifest entries + provenance (`plate_det_fast_alpr_v1`,
+    `plate_det_mirage_v1`)
+  - [x] Exit: both runnable detectors pass the opt-in A-10 suite; qualitative
+    owner-crop report in `docs/reports/eval_anpr_detectors_2026-12-06.md`;
+    no accuracy or realtime claim
 - [ ] P1.D Real OCR backends
   - [ ] fast-plate-ocr (MIT; candidate)
   - [ ] RapidOCR (Apache-2.0; candidate)

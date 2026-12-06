@@ -1,7 +1,8 @@
 """Plate detector backend registry.
 
-Only the deterministic fake is registered in Phase 1.  Real backends add their
-factories here in P1.C; importing this module never imports a model runtime.
+The registry maps configuration names to classes but never imports a model
+runtime itself: real backends import ONNX Runtime / Cactus lazily inside
+``load``.  All real backends remain candidates until the Module 02 gate.
 """
 
 from __future__ import annotations
@@ -10,12 +11,16 @@ from collections.abc import Callable
 
 from anpr_core.detect.base import PlateDetector
 from anpr_core.detect.fake import FakePlateDetector
+from anpr_core.detect.fast_alpr import FastAlprPlateDetector
+from anpr_core.detect.mirage_plate import MiragePlateDetector
 from anpr_core.errors import UnknownBackendError
 
 DetectorFactory = Callable[..., PlateDetector]
 
 _FACTORIES: dict[str, DetectorFactory] = {
     "fake": FakePlateDetector,
+    "fast_alpr": FastAlprPlateDetector,
+    "mirage": MiragePlateDetector,
 }
 
 

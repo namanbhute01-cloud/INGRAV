@@ -1,0 +1,85 @@
+# INGRAV model manifest.
+#
+# Weights are never committed.  Add one entry per model version and keep the
+# previous entry until the new one passes its module gate.  A model becomes
+# `default` only after an evaluation report exists for named data and hardware.
+#
+# Fields:
+#   id, role, backend, file, sha256, version, licence, source,
+#   trained_on, input, eval_report, status, required
+#
+# `file` may be null when a runtime (for example fast-alpr) manages its own
+# download cache.  `sha256` must be filled before a model becomes `default`.
+
+models:
+  - id: vehicle_yolo26n
+    role: vehicle_detector
+    backend: yolo
+    file: models/yolo26n.pt
+    sha256: null
+    version: "26n"
+    licence: "AGPL-3.0 (Ultralytics)"
+    source: "https://github.com/ultralytics/assets"
+    trained_on: "COCO (Ultralytics YOLO26n)"
+    input: { imgsz_min: 320, imgsz_max: 960 }
+    eval_report: docs/BENCHMARKS.md
+    status: candidate
+    required: false
+
+  - id: plate_det_fast_alpr_v1
+    role: plate_detector
+    backend: fast_alpr
+    file: null
+    sha256: null
+    version: "yolo-v9-t-384-license-plate-end2end"
+    licence: "MIT (code); model card licence to be recorded before default"
+    source: "https://github.com/ankandrew/fast-alpr"
+    trained_on: "public license-plate datasets (see model card)"
+    input: { imgsz_min: 320, imgsz_max: 640 }
+    eval_report: null
+    conformance_report: docs/reports/eval_anpr_detectors_2026-12-06.md
+    status: candidate
+    required: false
+
+  - id: plate_det_mirage_v1
+    role: plate_detector
+    backend: mirage
+    file: null
+    sha256: null
+    version: "cactus-compute 4.2.6 / Cactus-Compute/mirage"
+    licence: "Apache-2.0 (runtime); model card to be recorded before default"
+    source: "https://github.com/cactus-compute/cactus"
+    trained_on: "open-vocabulary vision model; plate labels selected from output"
+    input: { imgsz_min: 320, imgsz_max: 640 }
+    eval_report: null
+    conformance_report: docs/reports/eval_anpr_detectors_2026-12-06.md
+    status: candidate
+    required: false
+
+  - id: plate_ocr_fast_v1
+    role: plate_ocr
+    backend: fast_plate_ocr
+    file: null
+    sha256: null
+    version: "cct-xs-v2-global-model"
+    licence: "MIT (code); model card licence to be recorded before default"
+    source: "https://github.com/ankandrew/fast-plate-ocr"
+    trained_on: "global plate crops (see model card)"
+    input: { height: 64 }
+    eval_report: null
+    status: candidate
+    required: false
+
+  - id: plate_ocr_rapidocr_v1
+    role: plate_ocr
+    backend: rapidocr
+    file: null
+    sha256: null
+    version: "1.4.4"
+    licence: "Apache-2.0"
+    source: "https://github.com/RapidAI/RapidOCR"
+    trained_on: "general scene text (not plate-specific)"
+    input: { height: 48 }
+    eval_report: null
+    status: candidate
+    required: false

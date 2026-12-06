@@ -125,6 +125,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Module 02 tests A-10…A-14 (52 new, 164 ANPR tests total); `anpr_core`
   line/branch coverage 96 %, strict mypy clean. `anpr.enabled` remains false
   and no real backend accuracy is claimed.
+- Module 02 P1.C real detector adapters: `FastAlprPlateDetector` (ONNX
+  `yolo-v9-t-384-license-plate-end2end`, lazy `open-image-models` import) and
+  `MiragePlateDetector` (Cactus open-vocabulary labels filtered to plate
+  synonyms, 0–1000 box mapping). Both convert runtime failures into typed
+  `DetectorError`s and record name/version/licence in `info`.
+- Opt-in A-10 conformance suite for real backends (`INGRAV_RUN_REAL_BACKENDS=1`),
+  with clear skips when a runtime or weights are absent; unit tests stub the
+  runtimes so the default suite never downloads weights.
+- `plate_det_fast_alpr_v1` and `plate_det_mirage_v1` manifest entries (both
+  `candidate`), and `docs/reports/eval_anpr_detectors_2026-12-06.md`
+  (plumbing/qualitative only; no accuracy claim).
+- `models/manifest.yaml` is now tracked; weights remain ignored. Added the
+  `anpr-fast` optional extra.
 
 ### Changed
 - Module 01 shares only the pure `ingrav_contracts` value objects and geometry

@@ -27,6 +27,9 @@ detect = ["ultralytics==8.4.211"]
 # Mirage is a lightweight Apache-2.0 local vision runtime; installed separately
 # so a YOLO-only machine does not download it.
 mirage = ["cactus-compute==4.2.6"]
+# ONNX plate detector/OCR candidates from the fast-alpr ecosystem: CPU-only,
+# no PyTorch.  Weights are downloaded by the runtime and never committed.
+anpr-fast = ["fast-alpr==0.4.0", "fast-plate-ocr==1.1.0"]
 # Module 01 comparison installs both backends.
 detection-core = ["ultralytics==8.4.211", "cactus-compute==4.2.6"]
 dev = [
