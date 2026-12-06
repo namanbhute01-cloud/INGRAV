@@ -2,7 +2,7 @@
 
 **Source of truth:** `docs/INGRAV_ARCHITECTURE.md`
 **Execution plan:** `docs/INGRAV_OPENCODE_INSTRUCTIONS.md`
-**Current phase:** Phase 0 — foundation hardening, then Phase 1 — Module 02 ANPR.
+**Current phase:** Phase 1 — Module 02 ANPR (P1.A/P1.B done; P1.C next).
 
 Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[!]` blocked / needs owner.
 
@@ -10,27 +10,27 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[!]` blocked / 
 
 ## Phase 0 — Foundation hardening (behaviour-preserving)
 
-- [~] P0.1 Inspect repository and write `docs/REPO_MAP.md`
+- [x] P0.1 Inspect repository and write `docs/REPO_MAP.md`
   - [x] Read app, M01, tests, config, docs, tools
   - [x] Answer the six inspection questions
   - [x] Record baseline: 331 tests, 83 % total coverage
-- [ ] P0.2 Extract `src/ingrav_contracts/`
-  - [ ] `types.py` (`Box`, `Detection`, `TrackedVehicle`, `FrameRef`, plate types)
-  - [ ] `geometry.py` and `clock.py` (move pure implementation)
-  - [ ] `interfaces/` (`Detector`, `PlateDetector`, `PlateOcr`, `VehicleTracker`, `Clock`)
-  - [ ] Re-export shims in `industrial_vision.core.*`
-  - [ ] `detection_core` imports only `ingrav_contracts`
-- [ ] P0.3 Architecture tests
-  - [ ] `tests/architecture/test_import_boundaries.py` (AST)
-  - [ ] `tests/architecture/test_contracts_conformance.py` (detection backends)
-- [ ] P0.4 Repository hygiene
-  - [ ] Numbered SQLite migration runner + `schema_migrations`
-  - [ ] `.github/workflows/ci.yml` with path-filtered jobs
-  - [ ] `models/manifest.yaml` + `tools/verify_models.py`
-  - [ ] `.gitignore` audit
-  - [ ] README retitled INGRAV with module table + roadmap
-  - [ ] `docs/DECISIONS.md` entries
-- [ ] G-P0: 331+ tests green, ruff/mypy clean, `./start.sh` unchanged, report
+- [x] P0.2 Extract `src/ingrav_contracts/`
+  - [x] `types.py` (`Box`, `Detection`, `TrackedVehicle`, `FrameRef`, plate types)
+  - [x] `geometry.py` and `clock.py` (move pure implementation)
+  - [x] `interfaces/` (`Detector`, `PlateDetector`, `PlateOcr`, `VehicleTracker`, `Clock`)
+  - [x] Re-export shims in `industrial_vision.core.*`
+  - [x] `detection_core` imports only `ingrav_contracts`
+- [x] P0.3 Architecture tests
+  - [x] `tests/architecture/test_import_boundaries.py` (AST)
+  - [x] `tests/architecture/test_contracts_conformance.py` (detection backends)
+- [x] P0.4 Repository hygiene
+  - [x] Numbered SQLite migration runner + `schema_migrations`
+  - [x] `.github/workflows/ci.yml` with path-filtered jobs
+  - [x] `models/manifest.yaml` + `tools/verify_models.py`
+  - [x] `.gitignore` audit
+  - [x] README retitled INGRAV with module table + roadmap
+  - [x] `docs/DECISIONS.md` entries
+- [x] G-P0: 349 tests green, ruff/mypy clean, `./start.sh` unchanged, report
 
 ## Phase 1 — Module 02 `anpr_core` + plate list
 
@@ -45,14 +45,17 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[!]` blocked / 
   - [x] `scheduler.py` (A-08)
   - [x] config validation (A-09)
   - [x] Exit: 112 tests pass; `anpr_core` coverage 97 %; no I/O/heavy imports
-- [ ] P1.B Interfaces, fakes, search region, preprocessing
-  - [ ] `detect/{base,fake,registry}.py`
-  - [ ] `ocr/{base,fake,registry}.py`
-  - [ ] `search/region.py` (A-11)
-  - [ ] `preprocess/` (A-12)
-  - [ ] `pipeline.py` + `AnprService` (A-13)
-  - [ ] plate↔vehicle association (A-14)
-  - [ ] A-10 conformance suite
+- [x] P1.B Interfaces, fakes, search region, preprocessing
+  - [x] `detect/{base,fake,registry}.py`
+  - [x] `ocr/{base,fake,registry}.py`
+  - [x] `search/region.py` (A-11)
+  - [x] `preprocess/` (A-12)
+  - [x] `pipeline.py` + `AnprService` (A-13)
+  - [x] plate↔vehicle association (A-14)
+  - [x] A-10 conformance suite
+  - [x] Exit: A-10…A-14 pass; fake end-to-end produces a confirmed plate
+    reading; backend failures counted and degraded; 164 ANPR tests, 96 %
+    `anpr_core` coverage
 - [ ] P1.C Real plate detectors
   - [ ] fast-alpr ONNX detector (MIT; candidate)
   - [ ] Mirage open-vocabulary detector (zero-training baseline)

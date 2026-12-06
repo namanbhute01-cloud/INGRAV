@@ -380,3 +380,24 @@ Phase 1 report records. A model becomes `default` only after the G-M02
 evaluation on labelled owner footage; until then the report says
 "undecided — pending footage". Non-standard/foreign plates are kept (never
 discarded); they are classified `relaxed` or `none`, not silently dropped.
+
+## D-029 — ANPR frame pipeline: search invariant, association defaults, fail-soft
+
+**Status:** accepted (Phase 1 P1.B, 2026-12-06)
+
+- The plate detector is only ever handed the array
+  `vehicle_box(+pad) ∩ padded_ROI ∩ frame`, at native resolution, with
+  `imgsz = clamp(ceil32(max(w,h)), 320, 640)`. A-11 asserts the array shape and
+  the ROI clamp; the app must pass the current padded ROI to the pipeline.
+- Plate↔vehicle association uses the containing vehicle box first (smallest
+  containing box wins), then the nearest active track within
+  `max(24 px, 0.5 × max(plate_w, plate_h))`. Unmatched plates wait in a bounded
+  buffer (32 entries, 1 s) and are retried; expired entries are counted as
+  `unassociated`. These tolerances are policy defaults, not measured values;
+  they are candidates for tuning in P1.E/P1.G.
+- Detector and OCR exceptions are caught at the pipeline boundary, counted by
+  exception type and converted into degraded observations. The pipeline keeps
+  no unbounded queue and never logs plate text. Persistence, evidence writing
+  and event publication remain application concerns (P1.F).
+- `config/anpr.yaml` still ships `enabled: false`; no real backend is wired into
+  the application in P1.B.

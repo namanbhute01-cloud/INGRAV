@@ -4,13 +4,18 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import numpy as np
+from numpy.typing import NDArray
+
 from ingrav_contracts.types import (
+    FrameRef,
     PlateObservation,
     PlateQuality,
     PlateReading,
     PlateRecord,
     PlateStatus,
     PRect,
+    TrackedVehicle,
 )
 
 BASE_TS = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
@@ -124,3 +129,38 @@ def reading(
         best_plate_crop=plate_crop,
         best_vehicle_crop=vehicle_crop,
     )
+
+
+def tracked_vehicle(
+    *,
+    track_id: int = 1,
+    box: PRect | None = None,
+    camera: str = "cam-1",
+    frame_seq: int = 0,
+    ts: datetime | None = None,
+    class_name: str = "truck",
+    confidence: float = 0.9,
+) -> TrackedVehicle:
+    return TrackedVehicle(
+        camera_id=camera,
+        frame_seq=frame_seq,
+        ts=ts or BASE_TS,
+        track_id=track_id,
+        class_name=class_name,
+        confidence=confidence,
+        box=box or PRect(400, 300, 900, 700),
+    )
+
+
+def frame(
+    *,
+    camera: str = "cam-1",
+    frame_seq: int = 0,
+    ts: datetime | None = None,
+    image: NDArray[np.uint8] | None = None,
+) -> FrameRef:
+    seen = ts or BASE_TS
+    if image is None:
+        rng = np.random.default_rng(1234 + frame_seq)
+        image = rng.integers(30, 220, (720, 1280, 3), dtype=np.uint8)
+    return FrameRef(camera_id=camera, frame_seq=frame_seq, ts=seen, image_bgr=image)

@@ -9,12 +9,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Generic, Protocol, TypeVar
 
-from ingrav_contracts.types import PlateObservation, PlateQuality
-
-
-def _clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
-    return min(max(value, low), high)
+from anpr_core.quality.metrics import crop_score
+from ingrav_contracts.types import PlateQuality
 
 
 def _require_aware(ts: datetime) -> None:
@@ -45,37 +43,47 @@ class SchedulePolicy:
             raise ValueError("sharpness_ref must be > 0")
 
 
-def crop_quality_score(
-    quality: PlateQuality,
-    *,
-    sharpness_ref: float = 100.0,
-) -> float:
-    """Pre-OCR crop score: size, sharpness and a mid-brightness preference."""
-    if sharpness_ref <= 0:
-        raise ValueError("sharpness_ref must be > 0")
-    width = _clamp(quality.width_px / 120.0)
-    sharpness = _clamp(quality.sharpness / sharpness_ref)
-    brightness = _clamp(1.0 - abs(quality.brightness - 128.0) / 128.0)
-    return width * sharpness * brightness
+class CandidateLike(Protocol):
+    """Anything the scheduler may buffer (observation or observation + image)."""
+
+    @property
+    def quality(self) -> PlateQuality: ...
+
+    @property
+    def frame_seq(self) -> int: ...
+
+    @property
+    def ts(self) -> datetime: ...
+
+    @property
+    def track_id(self) -> int | None: ...
+
+
+T = TypeVar("T", bound=CandidateLike)
+
+
+def crop_quality_score(quality: PlateQuality, *, sharpness_ref: float = 100.0) -> float:
+    """Backwards-compatible alias for :func:`anpr_core.quality.metrics.crop_score`."""
+    return crop_score(quality, sharpness_ref=sharpness_ref)
 
 
 @dataclass
-class _TrackSchedule:
+class _TrackSchedule(Generic[T]):
     track_id: int
     sample_count: int = 0
-    candidates: list[PlateObservation] = field(default_factory=list)
+    candidates: list[T] = field(default_factory=list)
     ocr_attempts: int = 0
     last_ocr_ts: datetime | None = None
 
 
-class OcrScheduler:
+class OcrScheduler(Generic[T]):
     """Per-track detector cadence, OCR interval, budget and crop buffer."""
 
     def __init__(self, policy: SchedulePolicy) -> None:
         self._policy = policy
-        self._tracks: dict[int, _TrackSchedule] = {}
+        self._tracks: dict[int, _TrackSchedule[T]] = {}
 
-    def _state(self, track_id: int) -> _TrackSchedule:
+    def _state(self, track_id: int) -> _TrackSchedule[T]:
         if track_id < 0:
             raise ValueError("track_id must be >= 0")
         return self._tracks.setdefault(track_id, _TrackSchedule(track_id=track_id))
@@ -88,21 +96,19 @@ class OcrScheduler:
         state.sample_count += 1
         return index % self._policy.detect_every_n_samples == 0
 
-    def offer_candidate(self, track_id: int, observation: PlateObservation) -> bool:
+    def offer_candidate(self, track_id: int, candidate: T) -> bool:
         """Buffer a quality-passed crop; return False when it was rejected."""
-        _require_aware(observation.ts)
-        if observation.track_id not in (None, track_id):
+        _require_aware(candidate.ts)
+        if candidate.track_id not in (None, track_id):
             raise ValueError("observation belongs to a different track")
-        if not observation.quality.passed:
+        if not candidate.quality.passed:
             return False
         state = self._state(track_id)
-        state.candidates.append(observation)
+        state.candidates.append(candidate)
         self._trim(state)
         return True
 
-    def next_ocr(
-        self, track_id: int, ts: datetime, *, stop: bool = False
-    ) -> PlateObservation | None:
+    def next_ocr(self, track_id: int, ts: datetime, *, stop: bool = False) -> T | None:
         """Take the best buffered crop when interval and budget allow it.
 
         A returned crop counts as an OCR attempt immediately, so a failing OCR
@@ -129,10 +135,10 @@ class OcrScheduler:
                 state.candidates[i].frame_seq,
             ),
         )
-        observation = state.candidates.pop(index)
+        candidate = state.candidates.pop(index)
         state.ocr_attempts += 1
         state.last_ocr_ts = ts
-        return observation
+        return candidate
 
     def pending(self, track_id: int) -> int:
         """Number of buffered, not-yet-OCR'd crops."""
@@ -150,7 +156,7 @@ class OcrScheduler:
     def reset_all(self) -> None:
         self._tracks.clear()
 
-    def _trim(self, state: _TrackSchedule) -> None:
+    def _trim(self, state: _TrackSchedule[T]) -> None:
         while len(state.candidates) > self._policy.buffer_cap:
             index = min(
                 range(len(state.candidates)),

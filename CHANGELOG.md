@@ -112,6 +112,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and `config/anpr.yaml` with strict pydantic validation.
 - Module 02 tests A-01…A-09 (112 tests); pure `anpr_core` line/branch coverage
   97 %, strict mypy clean. No real backend accuracy is claimed yet.
+- Module 02 P1.B interfaces and frame pipeline: `PlateDetector` / `PlateOcr`
+  backends with deterministic fakes and registries, ROI-clamped search-region
+  maths, margin crop/deskew/two-line split/resize/CLAHE preprocessing,
+  plate↔vehicle association with a bounded 1 s retry buffer, and an
+  `AnprPipeline` + stateful `AnprService` that emits live `PlateReading`
+  updates.
+- Bounded ANPR health counters for quality rejections, backend failures,
+  unassociated plates and dropped detections; detector/OCR exceptions are
+  caught, counted and degraded without crashing the frame loop. Plate text is
+  not logged.
+- Module 02 tests A-10…A-14 (52 new, 164 ANPR tests total); `anpr_core`
+  line/branch coverage 96 %, strict mypy clean. `anpr.enabled` remains false
+  and no real backend accuracy is claimed.
 
 ### Changed
 - Module 01 shares only the pure `ingrav_contracts` value objects and geometry

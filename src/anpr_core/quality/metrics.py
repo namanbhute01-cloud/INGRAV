@@ -13,6 +13,8 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from ingrav_contracts.types import PlateQuality
+
 
 @dataclass(frozen=True, slots=True)
 class PlateMetrics:
@@ -90,3 +92,13 @@ def measure_plate(image_bgr: NDArray[np.uint8]) -> PlateMetrics:
         brightness=mean_brightness(image_bgr),
         aspect=width / height,
     )
+
+
+def crop_score(quality: PlateQuality, *, sharpness_ref: float = 100.0) -> float:
+    """Pre-OCR crop score: size, sharpness and a mid-brightness preference."""
+    if sharpness_ref <= 0:
+        raise ValueError("sharpness_ref must be > 0")
+    width = min(max(quality.width_px / 120.0, 0.0), 1.0)
+    sharpness = min(max(quality.sharpness / sharpness_ref, 0.0), 1.0)
+    brightness = min(max(1.0 - abs(quality.brightness - 128.0) / 128.0, 0.0), 1.0)
+    return width * sharpness * brightness
