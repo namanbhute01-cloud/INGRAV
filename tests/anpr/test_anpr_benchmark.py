@@ -361,7 +361,7 @@ def test_benchmark_runner_with_fakes_produces_report(tmp_path: Path) -> None:
     assert bad_run.post_vote.exact_match_rate == 0.0
 
     payload = report.as_dict()
-    assert payload["module"] == "anpr_core"
+    assert payload["module"] == "ingrav.capabilities.anpr"
     assert payload["ocr_cases"][0]["accuracy"]["samples"] == 3
     assert json.loads(json.dumps(payload))["samples"] == 3
 

@@ -577,7 +577,7 @@ def test_a22_engine_survives_missing_anpr_backend(
     def broken_factory(*_args: object, **_kwargs: object):
         raise RuntimeError("model weights are missing")
 
-    monkeypatch.setattr("industrial_vision.engine.create_detector_from_config", broken_factory)
+    monkeypatch.setattr("ingrav.apps.engine.create_detector_from_config", broken_factory)
     engine = _engine(tmp_path, store=store, bus=bus, source=sample_clip)
     try:
         with TestClient(create_app(engine)) as client:
@@ -603,7 +603,7 @@ def test_a22_engine_survives_store_failure(
     def broken_migrations(_path: object) -> tuple[int, ...]:
         raise OSError("disk is not writable")
 
-    monkeypatch.setattr("industrial_vision.engine.apply_app_migrations", broken_migrations)
+    monkeypatch.setattr("ingrav.apps.engine.apply_app_migrations", broken_migrations)
     engine = _engine(tmp_path, source=sample_clip)
     assert engine.anpr_enabled is False
     assert engine.plate_store is None

@@ -24,7 +24,7 @@ def test_check_reports_versions(capsys) -> None:
     code = main(["check"])
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["module"] == "detection_core"
+    assert payload["module"] == "ingrav.foundation.detection"
     assert payload["opencv"]
     assert "hardware" in payload
     assert payload["models"]["yolo"]["weights_present"] is True

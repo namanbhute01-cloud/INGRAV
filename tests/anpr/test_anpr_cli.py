@@ -48,7 +48,7 @@ def test_check_reports_backends_and_manifest(capsys) -> None:
     code = main(["check"])
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["module"] == "anpr_core"
+    assert payload["module"] == "ingrav.capabilities.anpr"
     assert payload["python"]
     assert payload["opencv"]
     assert "fake" in payload["backends"]["detectors"]
@@ -197,7 +197,7 @@ def test_benchmark_cli_writes_reports_and_ab_variants(tmp_path: Path) -> None:
     )
     assert code == 0
     payload = json.loads(json_path.read_text(encoding="utf-8"))
-    assert payload["module"] == "anpr_core"
+    assert payload["module"] == "ingrav.capabilities.anpr"
     assert payload["samples"] == 1
     assert [case["case"] for case in payload["ocr_cases"]] == [
         "fake[fake]",

@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from detection_core.benchmark.runner import load_video_samples
 from detection_core.video import (
     OpenCVVideoSource,
     RTSPSource,
@@ -16,6 +15,7 @@ from detection_core.video import (
     mask_source,
     open_source,
 )
+from ingrav.apps.video_samples import load_video_samples
 
 
 def test_video_file_reads_frames(sample_clip: Path) -> None:

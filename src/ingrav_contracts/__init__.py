@@ -1,90 +1,43 @@
-"""INGRAV shared contracts.
-
-Pure value objects, geometry, clocks and interfaces shared by every module and
-by the application.  This package imports **only** the standard library and
-NumPy; it must never import an application package or a module package.
-"""
+"""Compatibility shim: use :mod:`ingrav.contracts`."""
 
 from __future__ import annotations
 
-from .clock import Clock, VideoClock, WallClock
-from .geometry import (
-    bottom_center_inside,
-    box_center_inside,
-    ceil_to_multiple,
-    choose_imgsz,
-    clamp_to_frame,
-    intersection,
-    intersection_area,
-    iou,
-    is_inside,
-    is_outside,
-    normalised_to_pixels,
-    overlap_metrics,
-    padded_crop,
-    pixels_to_normalised,
-    snap_even,
-    translate,
-)
-from .types import (
-    Box,
-    CloseReason,
-    Detection,
-    Event,
-    EventStatus,
-    FrameRef,
-    NRect,
-    OcrResult,
-    OverlapMetrics,
-    PlateDetection,
-    PlateObservation,
-    PlateQuality,
-    PlateReading,
-    PlateRecord,
-    PlateStatus,
-    PRect,
-    TrackedVehicle,
-    TrackObs,
+import importlib
+import sys
+import warnings
+from types import ModuleType
+
+warnings.warn(
+    "ingrav_contracts moved under the ingrav namespace; import from ingrav.contracts instead",
+    DeprecationWarning,
+    stacklevel=2,
 )
 
-__version__ = "0.1.0"
+_ALIASES: dict[str, str] = {
+    "ingrav_contracts.clock": "ingrav.contracts.clock",
+    "ingrav_contracts.geometry": "ingrav.contracts.geometry",
+    "ingrav_contracts.types": "ingrav.contracts.types",
+    "ingrav_contracts.interfaces": "ingrav.contracts.interfaces",
+    "ingrav_contracts.interfaces.anpr": "ingrav.contracts.interfaces.anpr",
+    "ingrav_contracts.interfaces.detection": "ingrav.contracts.interfaces.detection",
+    "ingrav_contracts.interfaces.events": "ingrav.contracts.interfaces.events",
+    "ingrav_contracts.interfaces.tracking": "ingrav.contracts.interfaces.tracking",
+}
 
-__all__ = [
-    "Box",
-    "Clock",
-    "CloseReason",
-    "Detection",
-    "Event",
-    "EventStatus",
-    "FrameRef",
-    "NRect",
-    "OcrResult",
-    "OverlapMetrics",
-    "PRect",
-    "PlateDetection",
-    "PlateObservation",
-    "PlateQuality",
-    "PlateReading",
-    "PlateRecord",
-    "PlateStatus",
-    "TrackObs",
-    "TrackedVehicle",
-    "VideoClock",
-    "WallClock",
-    "bottom_center_inside",
-    "box_center_inside",
-    "ceil_to_multiple",
-    "choose_imgsz",
-    "clamp_to_frame",
-    "intersection",
-    "intersection_area",
-    "iou",
-    "is_inside",
-    "is_outside",
-    "normalised_to_pixels",
-    "overlap_metrics",
-    "padded_crop",
-    "pixels_to_normalised",
-    "snap_even",
-    "translate",
-]
+_modules: dict[str, ModuleType] = {}
+for _old, _new in _ALIASES.items():
+    _module = importlib.import_module(_new)
+    sys.modules[_old] = _module
+    _modules[_old] = _module
+
+# Give the deprecated package the same child attributes a real package
+# would have, so ``pkg.sub`` attribute access and monkeypatching work.
+for _alias, _child_module in _modules.items():
+    _parent, _, _child = _alias.rpartition(".")
+    if _parent in sys.modules:
+        setattr(sys.modules[_parent], _child, _child_module)
+
+from ingrav.contracts import *  # noqa: E402, F403
+from ingrav.contracts import __all__ as _exported  # noqa: E402
+
+__all__ = [*_exported, *[]]
