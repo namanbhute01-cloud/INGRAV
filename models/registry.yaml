@@ -1,0 +1,71 @@
+# INGRAV model registry — the single source of truth for model selection.
+#
+# Weights are never committed.  Switch models by editing `.env` only:
+#   DETECTION_MODEL=vehicle_mirage
+# and restart.  A value that is a file path (ends .pt/.onnx or contains a
+# slash) keeps the legacy behaviour and uses DETECTION_BACKEND.
+#
+# status: candidate | default | retired
+# A model becomes `default` only after an evaluation report exists for named
+# data and hardware.  No accuracy claims are implied by this file.
+
+default: vehicle_mirage
+
+models:
+  vehicle_yolo26n:
+    backend: yolo
+    task: detect
+    weights: models/yolo/yolo26n.pt
+    classes:
+      truck: [truck]
+      bus: [bus]
+      car: [car]
+      motorcycle: [motorcycle]
+    input: { imgsz: 640, imgsz_min: 320, imgsz_max: 960 }
+    thresholds: { conf: 0.35, iou: 0.50 }
+    device: auto
+    requires: { ultralytics: ">=8.4.211" }
+    licence: "AGPL-3.0"
+    status: candidate
+    eval_report: null
+
+  vehicle_mirage:
+    backend: mirage
+    task: detect
+    prompts: [truck, bus, car]
+    classes:
+      truck: [truck]
+      bus: [bus]
+      car: [car]
+    input: { imgsz: 640, imgsz_min: 320, imgsz_max: 960 }
+    thresholds: { conf: 0.10 }
+    device: auto
+    runtime: cactus
+    licence: "Apache-2.0 (cactus-compute, per README)"
+    status: candidate
+    eval_report: null
+
+  vehicle_fake:
+    backend: fake
+    task: detect
+    classes:
+      truck: [truck]
+      bus: [bus]
+      car: [car]
+    thresholds: { conf: 0.10 }
+    licence: "test-only"
+    status: candidate
+
+  plate_yolo_n:
+    backend: yolo
+    task: detect
+    weights: models/yolo/plate_n.pt
+    classes:
+      license_plate: [license_plate, plate, number_plate]
+    input: { imgsz: 640, imgsz_min: 320, imgsz_max: 960 }
+    thresholds: { conf: 0.25 }
+    device: auto
+    requires: { ultralytics: ">=8.4.211" }
+    licence: "AGPL-3.0"
+    status: candidate
+    eval_report: null
