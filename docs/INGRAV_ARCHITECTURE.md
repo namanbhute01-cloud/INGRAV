@@ -6,6 +6,15 @@
 **Companion:** `INGRAV_OPENCODE_INSTRUCTIONS.md` (phase-by-phase build plan)
 **Supersedes for structure:** the single-package layout in `ARCHITECTURE_V0.1.md`. All V0.1 design rules (ROI normalisation, crop-then-detect, `imgsz` follows crop, FSM, evidence-from-full-frame) remain in force.
 
+> **Structural update (10 Dec 2026):** the implementation now uses one
+> `src/ingrav/` namespace with `contracts`, `runtime`, `foundation`,
+> `capabilities`, `usecases` and `apps` layers, and Module 03 is a generic
+> storage foundation rather than the per-use-case tables sketched here.
+> Sections 4–8 and 10 of this document are superseded by
+> [`architecture/INGRAV_PLATFORM_ARCHITECTURE.md`](architecture/INGRAV_PLATFORM_ARCHITECTURE.md).
+> The ANPR design in §9, the security rules in §14 and the domain decisions
+> remain valid.
+
 ---
 
 ## 0. How this document was produced (evidence and limits)

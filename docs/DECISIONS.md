@@ -514,3 +514,103 @@ discarded); they are classified `relaxed` or `none`, not silently dropped.
   alternatives and audit, manual correction, merge/unmerge, CSV/JSONL export
   and SSE refresh. Detector/OCR defaults remain undecided and
   `config/anpr.yaml` stays `enabled: false` until P1.G measures owner footage.
+
+## D-034 — One `ingrav` namespace with enforced layer boundaries
+
+**Status:** accepted (platform restructure, 2026-12-10)
+
+All code moved under `src/ingrav/` with layers `contracts → runtime →
+foundation → capabilities → usecases → apps`. Higher layers may import lower
+layers; foundation siblings (`video_source`, `detection`, `storage`) and
+capability siblings never import each other. `tests/architecture/`
+enforces layer direction, sibling independence, a pure-contracts rule and a
+heavy-import allow-list (OpenCV, Torch, Ultralytics, Cactus, OCR engines).
+
+`industrial_vision`, `detection_core`, `anpr_core` and `ingrav_contracts` are
+thin re-export shims that emit `DeprecationWarning` for one release. They are
+not a second implementation. Tests intentionally import some shim paths to
+exercise compatibility.
+
+## D-035 — Module 03 stores generic entities; use cases own vocabulary
+
+**Status:** accepted (2026-12-10)
+
+Storage owns `records`, `record_log`, `record_snapshots`, `evidence_files`,
+`detections`, `model_runs`, `audit`, `counters` and `outbox`. It does not know
+what a truck, purchase order or weighbridge reading is. The inbound-goods use
+case owns the `inbound_visit` document, checklist, camera roles, `INV-…` id
+template and its export columns. `camera_evidence` roles are supplied by the
+use case (`gate_front`, `side_view`, `rear_view`, `weighbridge`), not hard-coded
+in storage.
+
+The database filename stays `industrial_vision.db`; `DATABASE_FILENAME` is
+defined once in `foundation/storage/database.py` and re-exported by stores.
+
+## D-036 — Registry-driven model selection with a legacy path fallback
+
+**Status:** accepted (2026-12-10)
+
+`models/registry.yaml` is the single source of truth for backend, weights,
+classes, thresholds, device, licence and status. `DETECTION_MODEL` selects a
+registry id; `DETECTION_CLASSES`, `DETECTION_CONF`, `DETECTION_IMGSZ` and
+`DETECTION_DEVICE` override non-empty fields. A value that looks like a weights
+path keeps the legacy behaviour: the backend comes from `cameras.yaml` /
+`DETECTION_BACKEND`. An unknown bare id is a configuration error; there is no
+silent fallback. `DETECTION_BACKEND=none` disables detection before selection.
+
+Registry entries describe models; they do not promote one. `status`,
+`licence`, `eval_report`, `sha256` and profile/fallback fields are recorded but
+not enforced automatically. A model becomes the default only after an
+evaluation report exists for named data and hardware.
+
+## D-037 — Verification is explicit and never inferred from detection
+
+**Status:** accepted (2026-12-10)
+
+One vocabulary is shared by records, receipts and checklists:
+`PENDING / VERIFIED / FAILED / UNKNOWN / MANUAL_REVIEW / NOT_APPLICABLE`.
+A tick is printed only for `VERIFIED`; evidence storage has its own
+`EvidenceStatus` (`pending/stored/failed/orphan`) and never prints one.
+
+- `set_plate`, `set_vehicle_class`, detection and ANPR observations remain
+  `PENDING` unless a caller explicitly supplies another status.
+- `set_weight` and `set_cover` record the caller's explicit status, and mirror
+  it into the matching checklist item; a measurement alone stays `PENDING`.
+- `verify_identity` is the only path that verifies identity.
+- Unknown plate, vehicle type, weight, material, cover or evidence remains
+  empty/`UNKNOWN`/`PENDING`; nothing is fabricated.
+- `close` derives the record status from the checklist: any `FAILED` →
+  `FAILED`; else any `MANUAL_REVIEW`; else any `UNKNOWN`; else all applicable
+  `VERIFIED` → `VERIFIED`; otherwise `PENDING`.
+
+## D-038 — Staged evidence writes and a record snapshot hash chain
+
+**Status:** accepted (2026-12-10)
+
+An evidence write inserts a `pending` row, encodes the image through a narrow
+codec adapter, writes `<name>.partial`, flushes and `fsync`s, atomically
+replaces the final name, then marks the row `stored` with SHA-256, size and
+dimensions. An `OSError` removes the partial file and marks the row `failed`
+with a bounded error; the record's evidence checklist becomes `FAILED`. A
+sweeper finalises rows whose file exists and fails the rest. Orphan reports
+exclude generated `manifest.json` and `*.partial`. Files are never deleted by
+these operations.
+
+Every record update appends a `record_snapshots` row containing the document
+hash and the previous hash, and `verify_chain` detects tampering or gaps.
+Exports are regenerated from SQLite and never hand-edited.
+
+## D-039 — Inbound-goods ids and derived exports
+
+**Status:** accepted (2026-12-10)
+
+Inbound records use `INV-{year}-{seq:05d}`. The counter is year-scoped in the
+site timezone (`APP_TIMEZONE`, default `Asia/Kolkata`) and is allocated in the
+same `BEGIN IMMEDIATE` transaction as the record insert; ids are never reused.
+`ingrav-inbound export` writes `inbound_events.csv`, `evidence_index.csv`,
+`detections.csv` and one text receipt per closed record. CSVs are UTF-8,
+RFC-4180 quoted, atomically replaced on rewrite and guard leading
+`= + - @` from spreadsheet formula injection.
+
+The EV/INV format and yearly reset remain an owner-confirmable choice; the
+current implementation uses a yearly reset.

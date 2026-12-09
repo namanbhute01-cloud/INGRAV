@@ -5,29 +5,36 @@ observation, number-plate evidence, cargo observation, weighbridge data and
 purchase-order context. AI produces **observations with confidence and
 evidence**; deterministic rules and a human operator decide.
 
-This repository is a **modular monorepo**: one importable package per module
-under `src/`, a pure shared contracts package, and an application package that
-wires them together.
+The repository is now a **reusable platform** with three independent foundation
+modules — video source, detection and storage — plus capabilities (tracking,
+ANPR) and use cases (inbound goods) on top. One importable package lives under
+`src/ingrav/`; the old top-level packages remain as deprecation shims for one
+release.
 
-**Current state:** S0–S3 of the application (preview, ROI editor, live
-vehicle detection with tracking and evidence crops), Module 01
-(`detection_core`), and Phase 0 foundation hardening. Module 02 (ANPR and the
-plate list) P1.A–P1.F is complete: core, CLI, benchmark, visualisation,
-SQLite registry, API, UI and live app wiring. Accuracy validation is next and
-remains blocked on labelled owner footage.
+**Current state (10 Dec 2026):** platform restructure and Module 03 foundation
+are implemented. Video sources (RTSP/file/webcam/image directory/URL/push),
+registry-driven detection (YOLO/Mirage/fake), tracking, ANPR (disabled by
+default), generic records/evidence/detections/model runs, CSV/receipt exports
+and the inbound-goods record lifecycle all have tests. The live engine still
+writes legacy detection crops; zone-event-driven records, retention jobs and
+the disk-free guard are not wired yet. ANPR accuracy remains **unmeasured**
+pending labelled owner footage. No accuracy or speed claim is made beyond the
+benchmarks in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
-## Modules
+## Modules and layers
 
-| ID | Package | Responsibility | State |
+| Layer | Package | Responsibility | State |
 |---|---|---|---|
-| App | `industrial_vision` | Web UI, API, orchestration, preview, stores | S0–S3 complete |
-| Contracts | `ingrav_contracts` | Pure types, geometry, clocks, interfaces | Phase 0 |
-| M01 | `detection_core` | Video input, ROI crop, YOLO/Mirage/fake backends, benchmark | complete |
-| M02 | `anpr_core` | Plate detect, OCR, validation, consensus, plate list | P1.A–P1.F complete; accuracy pending |
-| M03 | `tracking_core` | Backend-independent vehicle tracking | planned |
-| M04 | `event_core` | Trigger, FSM, dedup, evidence, event history | planned |
-| M05 | `cargo_core` | Cover/load observations for operator review | planned |
-| M06 | `integration_core` | PO, weighbridge, rules, verdict | planned |
+| App | `ingrav.apps` | Web UI, API, engine, live worker, CLIs | preview, ROI, live detection, inbound CLI |
+| Use case | `ingrav.usecases.inbound_goods` | `inbound_visit` document, rules, receipts | record lifecycle + exports |
+| Capabilities | `ingrav.capabilities` | tracking (`iou`), `anpr` | IoU and ANPR implemented |
+| Foundation | `ingrav.foundation` | `video_source`, `detection`, `storage` (siblings) | implemented |
+| Runtime | `ingrav.runtime` | config, env, model registry, storage config, logging, bus | implemented |
+| Contracts | `ingrav.contracts` | pure frames, types, status, records, interfaces | implemented |
+
+`src/industrial_vision/`, `src/detection_core/`, `src/anpr_core/` and
+`src/ingrav_contracts/` are compatibility shims that re-export the new paths
+and emit `DeprecationWarning`.
 
 ## Requirements
 
@@ -44,6 +51,7 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 
+cp .env.example .env        # first run; edit the active camera block
 ./start.sh
 ```
 
@@ -51,54 +59,26 @@ pip install -e ".[dev]"
 first use, starts the server in the background, and waits until `/api/health`
 answers. Open **http://127.0.0.1:8010/**.
 
-Stop with `./stop.sh`. Runtime state stays under `data/`:
+Stop with `./stop.sh`. Runtime state stays under `data/` (never committed):
 
 | Path | Purpose |
 |---|---|
 | `data/app.pid`, `data/app.log` | background process and JSON log |
-| `data/industrial_vision.db` | ROI, monitor and plate-registry tables |
-| `data/samples/` | local sample clips (not committed) |
-| `data/detectedstuff/` | accepted vehicle detection crops (not committed) |
-| `data/evidence/plates/` | plate evidence (not committed, Phase 1) |
+| `data/industrial_vision.db` | records, ROI, monitor and plate-registry tables |
+| `data/events/` | Module 03 evidence root (when the pipeline attaches evidence) |
+| `data/exports/` | generated CSV/receipt exports |
+| `data/samples/` | local sample clips |
+| `data/detectedstuff/` | legacy accepted-detection crops |
+| `data/evidence/plates/` | ANPR plate evidence (disabled by default) |
 
-## Backends
+## Modules 01–03
 
-The live vehicle backend is selected by `DETECTION_BACKEND` (`.env` or
-`config/cameras.yaml`):
+### Module 01 — video source
 
-```bash
-pip install -e ".[mirage]"    # Cactus Mirage, open-vocabulary
-pip install -e ".[detect]"    # Ultralytics YOLO26n, fixed classes
-```
-
-The shipped default is `mirage`, but on the current development laptop Mirage
-is **not realtime** (warm p50 ≈ 15–18 s per frame). YOLO26n is ≈ 0.2–3 s
-depending on the crop and is the practical live backend for development. No
-accuracy winner is claimed until owner footage is labelled; see
-[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
-
-Module 01 is standalone and can be exercised without the web app:
-
-```bash
-python -m detection_core.main check
-python -m detection_core.main preview --source data/samples/sample.mp4 \
-  --backend yolo --frames 2
-python -m detection_core.main benchmark --images /path/to/frames \
-  --backend yolo --backend mirage --json /tmp/bench.json
-```
-
-## Choose a camera or video source
-
-Edit the active block in `.env` (gitignored; copy `.env.example` first):
-
-**Webcam**
-
-```dotenv
-CAM_01_SOURCE_TYPE=webcam
-CAM_01_SOURCE_URL=0
-```
-
-**RTSP / IP / CCTV camera**
+Selected by `CAM_01_SOURCE_TYPE` in `.env`. Supported today: `rtsp`, `file`,
+`webcam`, `image_dir`, `url` and in-process `push`. Sources reopen with a 1–30 s
+backoff; credentials are masked in logs and API payloads. The reader keeps one
+latest frame, counts drops and exposes health counters.
 
 ```dotenv
 CAM_01_SOURCE_TYPE=rtsp
@@ -106,73 +86,145 @@ CAM_01_SOURCE_URL=rtsp://user:password@camera.local:554/stream1
 CAM_01_RTSP_TRANSPORT=tcp
 ```
 
-**Recorded video**
+### Module 02 — detection
+
+`DETECTION_MODEL` selects an id from [`models/registry.yaml`](models/registry.yaml).
+The registry is the single source of truth for backend, weights, classes,
+thresholds, licence and status. `.env` only selects the id; no Python edit is
+needed to switch models.
 
 ```dotenv
-CAM_01_SOURCE_TYPE=file
-CAM_01_SOURCE_URL=/path/to/clip.mp4
+DETECTION_MODEL=vehicle_mirage      # or vehicle_yolo26n / vehicle_fake
+DETECTION_CONF=                     # empty = registry default
+DETECTION_DEVICE=auto
 ```
 
-Without a URL the committed config falls back to
-`data/samples/sample.mp4`. Sources reopen automatically with a 1–30 s backoff;
-credentials are masked in logs and API payloads.
+A weights path (`DETECTION_MODEL=yolo26n.pt`) keeps the legacy behaviour and
+uses `config/cameras.yaml` / `DETECTION_BACKEND`. `DETECTION_BACKEND=none`
+disables detection. Install optional backends with `pip install -e ".[mirage]"`
+(Cactus Mirage) or `pip install -e ".[detect]"` (Ultralytics YOLO).
 
-## What the live preview shows (S3)
+The shipped development default is Mirage, but on the current laptop it is
+**not realtime** (warm p50 ≈ 15–18 s per frame). YOLO26n is the practical live
+backend for development. No accuracy winner is claimed until owner footage is
+labelled; see [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+
+### Module 03 — storage
+
+SQLite is the source of truth; CSV, JSONL and receipts are generated exports.
+`STORAGE_*` selects paths and policies:
+
+```dotenv
+STORAGE_BACKEND=sqlite
+STORAGE_DB_PATH=data/industrial_vision.db
+STORAGE_EVIDENCE_ROOT=data/events
+STORAGE_EXPORT_ROOT=data/exports
+STORAGE_IMAGE_FORMAT=jpg
+STORAGE_IMAGE_QUALITY=90
+STORAGE_DETECTIONS_POLICY=events_only
+STORAGE_MIN_FREE_GB=5
+```
+
+Evidence writes are staged: a `pending` row, a temp file, `fsync`, an atomic
+replace, then `stored` with SHA-256/size; failures become `failed` and are
+reported. A sweep finalises or fails stale rows. Record snapshots form a hash
+chain. Only one `RecordStore` writer exists per database path.
+
+### Inbound-goods CLI
+
+```bash
+ingrav-inbound create --plate KA01AB1234 --vehicle-class truck \
+  --camera gate_front=CAM_01 --entry 2026-05-01T09:30:00+00:00
+ingrav-inbound weight INV-2026-00001 --gross 38420 --tare 12150
+ingrav-inbound verify INV-2026-00001
+ingrav-inbound close INV-2026-00001
+ingrav-inbound export
+ingrav-inbound health
+```
+
+Unknown plate, weight, material, cover or evidence values stay empty and
+`PENDING`/`UNKNOWN`. Detection never verifies identity or weight; only an
+explicit operator/rule action does. See the full command list with
+`ingrav-inbound --help`.
+
+## Detection CLI
+
+Module 02 is standalone and can be exercised without the web app:
+
+```bash
+python -m ingrav.apps.detection_cli check
+python -m ingrav.apps.detection_cli preview --source data/samples/sample.mp4 \
+  --backend yolo --frames 2
+python -m ingrav.apps.detection_cli benchmark --images /path/to/frames \
+  --backend yolo --backend mirage --json /tmp/bench.json
+```
+
+The deprecated `detection-core` script still works.
+
+## What the live preview shows
 
 - MJPEG feed with the operator ROI (green) and padded inference crop (amber).
 - Tracked detection boxes with stable ids, class names and confidence.
-- Operator controls for monitored classes and the confidence floor
-  (`GET/PUT /api/cameras/{camera_id}/monitor`).
+- Operator controls for monitored classes and the confidence floor.
 - ROI editor with drag/resize, numeric inputs, padding, versioned SQLite
-  persistence, Save/Reset/Arm; changes hot-apply without a restart.
+  persistence and hot-apply.
 - Inference runs **only** on the padded crop; the full frame is never sent to
   the detector.
-- Accepted tracked detections are written as JPEG crops under
-  `data/detectedstuff/<camera>/<class>_<track>_<seq>.jpg`.
+- Accepted tracked detections are currently written as JPEG crops under
+  `data/detectedstuff/` by the legacy evidence store. Routing them through
+  Module 03 evidence and zone events is the next integration step.
 
 ## Tests and quality
 
 ```bash
-.venv/bin/pytest
-.venv/bin/ruff check src tests tools
-.venv/bin/ruff format --check src tests tools
+.venv/bin/python -m pytest -q
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
 .venv/bin/mypy src
 .venv/bin/pre-commit run --all-files
 python tools/verify_models.py
 ```
 
-The suite includes geometry/type invariants, config/env validation, camera
-reconnect and lag, ROI persistence and concurrent writes, live fake-backend
-detection, preview overlays, evidence crops, migration runner, model manifest,
-and architecture import-boundary tests. Pure modules must stay ≥ 90 % covered.
+Current result (10 Dec 2026): **668 passed, 8 skipped**; ruff check/format and
+mypy are clean. The suite covers geometry/config, reconnect and lag, ROI
+persistence, live fake-backend detection, preview overlays, migrations, model
+registry selection, storage records/evidence/detections, inbound goods and CLI,
+video source adapters, ANPR and architecture import boundaries. Pure modules
+must stay ≥ 90 % covered. Real backends are opt-in with
+`INGRAV_RUN_REAL_BACKENDS=1`.
 
 ## Layout
 
 ```
-src/ingrav_contracts/   pure shared types, geometry, clocks, interfaces
-src/industrial_vision/  application: web, engine, ROI, live detection, stores
-src/detection_core/     Module 01: video, ROI, backends, benchmark, CLI
-src/anpr_core/          Module 02: plate detection, OCR, consensus, registry
-config/                 app.yaml, cameras.yaml, anpr.yaml
-data/                   runtime DB, evidence and samples (not committed)
-docs/                   architecture, phases, repo map, decisions, modules
-models/                 model manifest; weights never committed
-tests/                  unit, architecture, component and integration tests
-tools/                  synthetic clip, model verifier, benchmarks/validation
+src/ingrav/contracts/       pure frames, types, status, records, interfaces
+src/ingrav/runtime/         config, env, registry, storage config, logging, bus
+src/ingrav/foundation/      video_source · detection · storage (siblings)
+src/ingrav/capabilities/    tracking · anpr
+src/ingrav/usecases/        inbound_goods
+src/ingrav/apps/            main, engine, live, web, detection/inbound CLIs
+src/industrial_vision/      compatibility shim (deprecated)
+src/detection_core/         compatibility shim (deprecated)
+src/anpr_core/              compatibility shim (deprecated)
+src/ingrav_contracts/       compatibility shim (deprecated)
+config/                     app.yaml, cameras.yaml, anpr.yaml
+models/                     registry.yaml and manifest; weights never committed
+data/                       runtime DB, evidence and samples (not committed)
+docs/                       architecture, decisions, modules, reports
+tests/                      unit, architecture, component and integration tests
+tools/                      synthetic clip, model verifier, benchmarks
 ```
 
 ## Documents
 
-- [`docs/INGRAV_ARCHITECTURE.md`](docs/INGRAV_ARCHITECTURE.md) — architecture baseline
-- [`docs/INGRAV_OPENCODE_INSTRUCTIONS.md`](docs/INGRAV_OPENCODE_INSTRUCTIONS.md) — phase plan
+- [`docs/architecture/INGRAV_PLATFORM_ARCHITECTURE.md`](docs/architecture/INGRAV_PLATFORM_ARCHITECTURE.md) — implemented platform architecture
+- [`docs/INGRAV_ARCHITECTURE.md`](docs/INGRAV_ARCHITECTURE.md) — domain architecture (structure superseded)
 - [`docs/INGRAV_PHASES.md`](docs/INGRAV_PHASES.md) — live TODO by phase
-- [`docs/REPO_MAP.md`](docs/REPO_MAP.md) — file map and Phase 0 inspection
-- [`docs/MODULE_01.md`](docs/MODULE_01.md) — universal detection core
+- [`docs/REPO_MAP.md`](docs/REPO_MAP.md) — file map
+- [`docs/MODULE_01.md`](docs/MODULE_01.md) — detection core
 - [`docs/modules/MODULE_02.md`](docs/modules/MODULE_02.md) — ANPR core, CLI and benchmark
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — measured backend comparison
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — decisions and deviations
 - [`docs/CONFIG.md`](docs/CONFIG.md) — configuration reference
-- [`docs/ARCHITECTURE_V0.1.md`](docs/ARCHITECTURE_V0.1.md) — original V0.1 design
 - [`CHANGELOG.md`](CHANGELOG.md)
 
 ## Known limitations
@@ -180,13 +232,17 @@ tools/                  synthetic clip, model verifier, benchmarks/validation
 - One camera in the shipped configuration; the code is per-camera and can be
   extended, but multi-camera identity is out of scope.
 - ROI is rectangular only.
-- Mirage is far below realtime on this laptop; YOLO is the development backend.
-- The IoU tracker is a stopgap until M03; it has no Kalman motion model and no
-  explicit track-exit event.
-- Event/FSM/history (M04) and cargo (M05) are not built.
-- ANPR accuracy is **unmeasured** until labelled owner footage exists; Module
-  02's first benchmark has one unlabelled owner still (latency only). The
-  registry, API, UI and live wiring are in place (P1.F); G-M02 remains open.
+- Mirage is far below realtime on the current laptop; YOLO is the development
+  backend.
+- The IoU tracker is a stopgap; it has no Kalman motion model and no explicit
+  track-exit event.
+- Zone-event/record lifecycle, event-driven inbound creation, retention jobs,
+  backup/restore, the disk-free guard and the operator UI are not implemented.
+- Live detections are not yet linked to `inbound_visit` records; `ingrav-inbound`
+  is usable from the CLI and code, not from the live preview.
+- ANPR accuracy is **unmeasured** until labelled owner footage exists; the
+  registry, API, UI and live wiring are in place. `config/anpr.yaml` stays
+  `enabled: false`.
 - Plate text and vehicle images are personal-data-adjacent: keep storage local,
   do not log plate text at INFO, and apply the retention policy (90 days by
   default; purged at startup and daily).

@@ -5,7 +5,46 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Added
+### Added — platform 0.2.0 (2026-12-10)
+- One `ingrav` namespace with `contracts`, `runtime`, `foundation`,
+  `capabilities`, `usecases` and `apps` layers; layer/sibling/heavy-import
+  boundaries enforced by `tests/architecture/`.
+- Pure contracts for `VerificationStatus`, records, log entries, evidence files
+  and frame packets.
+- Module 03 storage foundation: namespaced migrations, one locked SQLite
+  connection, records with optimistic versions, hash-chained snapshots,
+  deduplicated append-only log, ID counters, staged evidence writes with
+  `pending → stored/failed`, manifest, sweep/orphan reporting, detections,
+  model runs and atomic CSV/JSONL exporters.
+- `STORAGE_*` configuration (`backend`, database/evidence/export paths, image
+  format/quality, detections policy, minimum free space) loaded from `.env`.
+- `models/registry.yaml` with registry-driven model selection, legacy weights
+  path fallback and explicit `DETECTION_*` overrides.
+- `image_dir` and in-process `push` video sources.
+- Inbound-goods use case: `INV-{year}-{seq:05d}` records, honest `PENDING`
+  defaults, explicit verification, weight/cover/evidence/checklist updates,
+  close + manifest, `inbound_events.csv`, `evidence_index.csv`,
+  `detections.csv` and text receipts.
+- `ingrav-inbound` operator CLI (create/show/plate/weight/cover/verify/
+  evidence/checklist/close/export/sweep/health).
+- Console scripts `ingrav`, `ingrav-detection`, `ingrav-anpr` and
+  `ingrav-inbound`; distribution renamed to `ingrav` 0.2.0.
+- Tests for storage records/evidence/detections, storage config, model
+  registry, video source adapters, inbound goods and the inbound CLI.
+
+### Changed
+- The database filename remains `data/industrial_vision.db` and is defined once
+  in `foundation/storage/database.py`.
+- ANPR, ROI/monitor configuration and logging moved to `ingrav.runtime` /
+  `ingrav.capabilities`; imports inside the tree use the new paths.
+- `.env.example` documents the Module 01/02/03 contract.
+
+### Deprecated
+- `industrial_vision`, `detection_core`, `anpr_core` and `ingrav_contracts`
+  are compatibility shims for one release and emit `DeprecationWarning`.
+- `industrial-vision` and `detection-core` console scripts remain as aliases.
+
+### Added — earlier V0.1 work
 - S0 scaffold: package layout, pinned dependencies, ruff/mypy/pre-commit, docs.
 - Pure core types, `WallClock` / `VideoClock`, ROI geometry and overlap maths.
 - Normalised ROI configuration with validation and hysteresis checks.
