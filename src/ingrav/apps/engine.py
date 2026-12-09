@@ -24,6 +24,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ingrav import __version__
+from ingrav.apps.detection_storage import DetectionRecorder
 from ingrav.apps.evidence import EvidenceStore
 from ingrav.apps.live import LiveDetectionState, LiveDetectionWorker
 from ingrav.capabilities.anpr.aggregate.aggregator import ConsensusPolicy
@@ -49,6 +50,7 @@ from ingrav.contracts.types import PlateRecord, PRect, TrackedVehicle
 from ingrav.foundation.detection.backends import DetectionBackend, create_backend
 from ingrav.foundation.detection.settings import MonitorConfig
 from ingrav.foundation.storage.database import DATABASE_FILENAME, apply_app_migrations
+from ingrav.foundation.storage.records import RecordStore
 from ingrav.foundation.storage.roi_store import ROIState, ROIStore, ROIStoreError
 from ingrav.foundation.video_source.reader import (
     FramePacket,
@@ -111,6 +113,9 @@ class VisionEngine:
             evidence_directory or app_config.data_dir / "detectedstuff"
         )
         self._storage_config = storage_config
+        self._detection_recorder: DetectionRecorder | None = None
+        self._record_store: RecordStore | None = None
+        self._storage_error: str | None = None
         self._anpr_config = anpr_config
         self._event_bus = event_bus
         self._plate_store = plate_store
@@ -152,6 +157,7 @@ class VisionEngine:
         ):
             self._start_anpr_store()
         self._restore_rois()
+        self._start_detection_storage()
         for camera in self._cameras.values():
             self._readers[camera.id] = self._build_reader(camera)
         for reader in self._readers.values():
@@ -183,6 +189,7 @@ class VisionEngine:
         for worker in self._workers.values():
             worker.stop()
         self._workers.clear()
+        self._stop_detection_storage()
         self._retention_stop.set()
         retention_thread = self._retention_thread
         if retention_thread is not None:
@@ -201,6 +208,96 @@ class VisionEngine:
             self._owns_plate_store = False
         self._started_monotonic = None
         LOGGER.info("Engine stopped")
+
+    def _start_detection_storage(self) -> None:
+        """Open Module 03 for live detections, fail-soft.
+
+        A storage problem must not stop cameras or detection, so the recorder
+        stays ``None`` and the legacy crop store remains the fallback.
+        """
+        if self._storage_config is None or not self._storage_config.enabled:
+            return
+        store: RecordStore | None = None
+        try:
+            store = RecordStore(self._storage_config.db_path)
+            recorder = DetectionRecorder(
+                store,
+                self._storage_config.evidence_root,
+                detections_policy=self._storage_config.detections_policy,
+                jpeg_quality=self._storage_config.image_quality,
+            )
+            for camera in self._cameras.values():
+                if camera.detector.backend == "none":
+                    continue
+                detector = camera.detector
+                recorder.start_model_run(
+                    camera.id,
+                    model_id=detector.model,
+                    backend=detector.backend,
+                    device=detector.device,
+                    config={
+                        "classes": list(detector.classes),
+                        "conf": detector.conf,
+                        "imgsz_min": detector.imgsz_min,
+                        "imgsz_max": detector.imgsz_max,
+                        "detections_policy": self._storage_config.detections_policy,
+                    },
+                )
+        except Exception as exc:  # fail soft: the camera app keeps running
+            self._storage_error = f"{type(exc).__name__}: {exc}"[:300]
+            LOGGER.error(
+                "Detection storage unavailable; continuing without Module 03 persistence: %s",
+                exc,
+            )
+            if store is not None:
+                try:
+                    store.close()
+                except Exception:  # pragma: no cover - best effort
+                    LOGGER.debug("record store close failed during startup")
+            return
+        self._record_store = store
+        self._detection_recorder = recorder
+        self._storage_error = None
+
+    def _stop_detection_storage(self) -> None:
+        recorder = self._detection_recorder
+        store = self._record_store
+        self._detection_recorder = None
+        self._record_store = None
+        if recorder is not None:
+            recorder.finish()
+        if store is not None:
+            try:
+                store.close()
+            except Exception:  # pragma: no cover - shutdown best effort
+                LOGGER.warning("record store close failed during shutdown")
+
+    def _on_detections(
+        self,
+        camera_id: str,
+        packet: FramePacket,
+        tracked: tuple[TrackedDetection, ...],
+    ) -> None:
+        """Persist accepted detections, then feed the ANPR worker."""
+        recorder = self._detection_recorder
+        if recorder is not None:
+            recorder.accept(camera_id, packet, tracked)
+        if self.anpr_enabled:
+            self._anpr_result_callback(camera_id, packet, tracked)
+
+    def storage_health(self) -> dict[str, object]:
+        """Report Module 03 availability without exposing paths or plate text."""
+        if self._detection_recorder is not None:
+            return self._detection_recorder.health()
+        if self._storage_config is None:
+            return {"enabled": False, "reason": "not_configured"}
+        if not self._storage_config.enabled:
+            return {"enabled": False, "reason": "disabled"}
+        return {
+            "enabled": True,
+            "ok": False,
+            "error": self._storage_error or "not_started",
+        }
 
     def _start_anpr_store(self) -> None:
         """Create the plate registry when Module 02 is enabled.
@@ -280,6 +377,7 @@ class VisionEngine:
 
     def _build_worker(self, camera: CameraConfig) -> LiveDetectionWorker:
         detector = camera.detector
+        recorder = self._detection_recorder
         return LiveDetectionWorker(
             camera.id,
             self._backend_factory(camera),
@@ -289,8 +387,10 @@ class VisionEngine:
             sample_fps=camera.sampling.sample_fps,
             imgsz_min=detector.imgsz_min,
             imgsz_max=detector.imgsz_max,
-            evidence_store=self._evidence_store,
-            result_callback=self._anpr_result_callback if self.anpr_enabled else None,
+            evidence_store=None if recorder is not None else self._evidence_store,
+            result_callback=(
+                self._on_detections if recorder is not None or self.anpr_enabled else None
+            ),
         )
 
     # -- camera API ----------------------------------------------------
@@ -754,6 +854,7 @@ class VisionEngine:
                 "note": _health_note(self._cameras, self._workers),
             },
             "detection": detection,
+            "storage": self.storage_health(),
             "anpr": self.anpr_health(),
             "cameras": cameras,
             "errors": errors + detector_errors,

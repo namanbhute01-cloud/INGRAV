@@ -251,6 +251,25 @@ class EvidenceRepository:
             ).fetchall()
             return [_evidence_from_row(row) for row in rows]
 
+    def list_unassigned(
+        self, *, camera_id: str | None = None, limit: int = 1_000
+    ) -> list[EvidenceFile]:
+        """Evidence written before a record existed, newest first."""
+        clauses = ["record_id IS NULL"]
+        params: list[object] = []
+        if camera_id is not None:
+            clauses.append("camera_id = ?")
+            params.append(camera_id)
+        params.append(limit)
+        with self.store._lock:
+            rows = self.store.connection.execute(
+                "SELECT * FROM evidence_files WHERE "
+                + " AND ".join(clauses)
+                + " ORDER BY created_at DESC LIMIT ?",
+                params,
+            ).fetchall()
+            return [_evidence_from_row(row) for row in rows]
+
 
 class EvidenceWriter:
     """Encode, stage, atomically publish and mark evidence as stored."""
