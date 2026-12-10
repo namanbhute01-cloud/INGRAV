@@ -8,26 +8,19 @@ echoed back in error text.
 from __future__ import annotations
 
 import os
-import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal, TypeVar
+from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ingrav.runtime.anpr_config import AnprConfig, load_anpr_config
+from ingrav.runtime.config.sources import read_yaml
+from ingrav.runtime.config.validate import substitute_env, validate_model
 from ingrav.runtime.model_registry import ModelRegistry, registry_path_for
 from ingrav.runtime.roi import ROIConfig
-
-_ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
-_ModelT = TypeVar("_ModelT", bound=BaseModel)
-
-
-class ConfigError(Exception):
-    """Configuration could not be read, substituted or validated."""
 
 
 class WebConfig(BaseModel):
@@ -302,71 +295,10 @@ class CamerasConfig(BaseModel):
         raise KeyError(f"unknown camera id: {camera_id}")
 
 
-def _read_yaml(path: Path) -> dict[str, Any]:
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise ConfigError(f"cannot read configuration file {path}: {exc.strerror or exc}") from exc
-    try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
-        mark = getattr(exc, "problem_mark", None)
-        problem = getattr(exc, "problem", None)
-        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
-        detail = f": {problem}" if problem else ""
-        raise ConfigError(f"invalid YAML in {path}{where}{detail}") from exc
-    if data is None:
-        return {}
-    if not isinstance(data, dict):
-        raise ConfigError(f"invalid configuration in {path}: top level must be a mapping")
-    return data
-
-
-def _path_for(parent: str, key: object) -> str:
-    key_text = str(key)
-    return f"{parent}.{key_text}" if parent else key_text
-
-
-def _substitute_env(value: Any, path: str = "") -> Any:
-    if isinstance(value, str):
-
-        def replace(match: re.Match[str]) -> str:
-            name = match.group(1)
-            default = match.group(2)
-            if name in os.environ:
-                return os.environ[name]
-            if default is not None:
-                return default
-            location = path or "<root>"
-            raise ConfigError(
-                f"environment variable {name!r} is not set (referenced at {location})"
-            )
-
-        return _ENV_PATTERN.sub(replace, value)
-    if isinstance(value, dict):
-        return {key: _substitute_env(item, _path_for(path, key)) for key, item in value.items()}
-    if isinstance(value, list):
-        prefix = path or "<root>"
-        return [_substitute_env(item, f"{prefix}[{index}]") for index, item in enumerate(value)]
-    return value
-
-
-def _validate_model(model_type: type[_ModelT], data: object, path: Path) -> _ModelT:
-    try:
-        return model_type.model_validate(data)
-    except ValidationError as exc:
-        lines: list[str] = []
-        for error in exc.errors(include_url=False):
-            location = ".".join(str(part) for part in error["loc"]) or "<root>"
-            lines.append(f"  - {location}: {error['msg']}")
-        details = "\n".join(lines)
-        raise ConfigError(f"invalid configuration in {path}:\n{details}") from exc
-
-
 def load_app_config(path: Path) -> AppConfig:
     """Load and validate ``app.yaml``."""
-    raw = _read_yaml(path)
-    return _validate_model(AppConfig, _substitute_env(raw), path)
+    raw = read_yaml(path)
+    return validate_model(AppConfig, substitute_env(raw), path)
 
 
 def _apply_model_selection(cameras: CamerasConfig, config_path: Path) -> CamerasConfig:
@@ -438,8 +370,8 @@ def _apply_model_selection(cameras: CamerasConfig, config_path: Path) -> Cameras
 
 def load_cameras_config(path: Path) -> CamerasConfig:
     """Load, substitute and validate ``cameras.yaml`` then apply model selection."""
-    raw = _read_yaml(path)
-    config = _validate_model(CamerasConfig, _substitute_env(raw), path)
+    raw = read_yaml(path)
+    config = validate_model(CamerasConfig, substitute_env(raw), path)
     return _apply_model_selection(config, path)
 
 
