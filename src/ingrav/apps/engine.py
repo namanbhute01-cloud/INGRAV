@@ -52,13 +52,13 @@ from ingrav.foundation.detection.settings import MonitorConfig
 from ingrav.foundation.storage.database import DATABASE_FILENAME, apply_app_migrations
 from ingrav.foundation.storage.records import RecordStore
 from ingrav.foundation.storage.roi_store import ROIState, ROIStore, ROIStoreError
-from ingrav.foundation.video_source.reader import (
+from ingrav.foundation.video_source.adapters.opencv import FrameImage, FrameSource, create_source
+from ingrav.foundation.video_source.manager import (
     FramePacket,
     FrameReader,
     ReaderHealth,
     ReaderState,
 )
-from ingrav.foundation.video_source.stream import FrameImage, FrameSource, create_source
 from ingrav.runtime.bus import EventBus
 from ingrav.runtime.config import AppConfig, CameraConfig, CamerasConfig
 from ingrav.runtime.roi import ROIConfig

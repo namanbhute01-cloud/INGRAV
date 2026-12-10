@@ -153,6 +153,9 @@ def test_heavy_runtime_imports_are_isolated() -> None:
 def _heavy_import_allowed(relative_path: str) -> bool:
     allowed_prefixes = (
         "ingrav/foundation/video_source/core/",
+        "ingrav/foundation/video_source/adapters/",
+        "ingrav/foundation/video_source/engines/",
+        "ingrav/foundation/video_source/manager.py",
         "ingrav/foundation/video_source/reader.py",
         "ingrav/foundation/video_source/stream.py",
         "ingrav/foundation/detection/backends/",

@@ -15,6 +15,12 @@ from ingrav.foundation.video_source import (
     PushFrameSource,
     create_source,
 )
+from ingrav.foundation.video_source.adapters import file as file_adapter
+from ingrav.foundation.video_source.adapters import rtsp as rtsp_adapter
+from ingrav.foundation.video_source.adapters import url as url_adapter
+from ingrav.foundation.video_source.adapters import webcam as webcam_adapter
+from ingrav.foundation.video_source.engines.opencv import OpenCVEngineSource
+from ingrav.foundation.video_source.reconnect import DEFAULT_BACKOFF_S, backoff_delay
 from ingrav.runtime.config import CameraConfig, SourceConfig
 
 
@@ -130,3 +136,21 @@ def test_url_source_passes_non_http_schemes_through() -> None:
 def test_source_requirements_reject_invalid_values(source: dict[str, object]) -> None:
     with pytest.raises(ValueError):
         SourceConfig(**source)
+
+
+def test_reconnect_backoff_is_bounded_and_monotonic() -> None:
+    assert backoff_delay(DEFAULT_BACKOFF_S, 0) == 1.0
+    assert backoff_delay(DEFAULT_BACKOFF_S, 3) == 8.0
+    assert backoff_delay(DEFAULT_BACKOFF_S, 99) == 30.0
+    with pytest.raises(ValueError):
+        backoff_delay((), 0)
+    with pytest.raises(ValueError):
+        backoff_delay(DEFAULT_BACKOFF_S, -1)
+
+
+def test_target_adapter_modules_name_the_shared_opencv_source() -> None:
+    assert rtsp_adapter.RTSPFrameSource is OpenCVFrameSource
+    assert url_adapter.URLFrameSource is OpenCVFrameSource
+    assert file_adapter.FileFrameSource is OpenCVFrameSource
+    assert webcam_adapter.WebcamFrameSource is OpenCVFrameSource
+    assert OpenCVEngineSource is OpenCVFrameSource

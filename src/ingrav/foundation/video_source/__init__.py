@@ -7,6 +7,15 @@ reader are exported here so other layers have one stable import surface.
 
 from __future__ import annotations
 
+from ingrav.foundation.video_source.adapters import (
+    FrameImage,
+    FrameSource,
+    FrameSourceError,
+    ImageDirectoryFrameSource,
+    OpenCVFrameSource,
+    PushFrameSource,
+    create_source,
+)
 from ingrav.foundation.video_source.core import (
     OpenCVVideoSource,
     RTSPSource,
@@ -15,20 +24,11 @@ from ingrav.foundation.video_source.core import (
     VideoSourceError,
     WebcamSource,
 )
-from ingrav.foundation.video_source.reader import (
+from ingrav.foundation.video_source.manager import (
     FramePacket,
     FrameReader,
     ReaderHealth,
     ReaderState,
-)
-from ingrav.foundation.video_source.stream import (
-    FrameImage,
-    FrameSource,
-    FrameSourceError,
-    ImageDirectoryFrameSource,
-    OpenCVFrameSource,
-    PushFrameSource,
-    create_source,
 )
 
 __all__ = [
