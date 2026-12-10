@@ -10,9 +10,9 @@ from ingrav.foundation.detection.backends.base import (
     canonical_class,
 )
 from ingrav.foundation.detection.backends.fake import FakeBackend
-from ingrav.foundation.detection.backends.mirage_backend import MirageBackend
+from ingrav.foundation.detection.backends.mirage import MirageBackend
 from ingrav.foundation.detection.backends.registry import create_backend
-from ingrav.foundation.detection.backends.yolo_backend import YoloBackend
+from ingrav.foundation.detection.backends.yolo import YoloBackend
 
 __all__ = [
     "BackendError",

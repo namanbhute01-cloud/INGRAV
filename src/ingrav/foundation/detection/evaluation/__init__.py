@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from ingrav.foundation.detection.evaluation.accuracy import (
+from ingrav.foundation.detection.evaluation.benchmark import LatencyStats, rss_mb
+from ingrav.foundation.detection.evaluation.metrics import (
     AccuracyAccumulator,
     AccuracyReport,
     GroundTruth,
     match_frame,
     parse_ground_truth,
 )
-from ingrav.foundation.detection.evaluation.performance import LatencyStats, rss_mb
 from ingrav.foundation.detection.evaluation.runner import (
     BackendRun,
     BenchmarkReport,

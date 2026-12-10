@@ -8,13 +8,19 @@ not import the web app, SQLite store or event pipeline.
 
 from __future__ import annotations
 
-from ingrav.foundation.detection.pipeline import DetectionPipeline, PipelineConfig
+from ingrav.foundation.detection.engine import DetectionPipeline, PipelineConfig
+from ingrav.foundation.detection.gate import FrameGate, GateDecision, GatePolicy
 from ingrav.foundation.detection.regions import (
     ROIConfig,
     crop_frame,
     map_box_to_frame,
     map_detections_to_frame,
     roi_from_pixels,
+)
+from ingrav.foundation.detection.service import (
+    DetectionService,
+    DetectionServiceBusy,
+    DetectionServiceError,
 )
 from ingrav.foundation.detection.types import (
     CropResult,
@@ -31,8 +37,14 @@ __all__ = [
     "Detection",
     "DetectionPipeline",
     "DetectionResult",
+    "DetectionService",
+    "DetectionServiceBusy",
+    "DetectionServiceError",
+    "FrameGate",
     "FrameImage",
     "FramePacket",
+    "GateDecision",
+    "GatePolicy",
     "PipelineConfig",
     "ROIConfig",
     "__version__",

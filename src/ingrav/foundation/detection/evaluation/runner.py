@@ -24,19 +24,20 @@ import psutil
 
 from ingrav.contracts.geometry import choose_imgsz
 from ingrav.foundation.detection.backends.base import BackendInfo, DetectionBackend
-from ingrav.foundation.detection.evaluation.accuracy import (
-    AccuracyAccumulator,
-    AccuracyReport,
-    GroundTruth,
-    parse_ground_truth,
-)
-from ingrav.foundation.detection.evaluation.performance import (
+from ingrav.foundation.detection.evaluation.benchmark import (
     LatencyStats,
     cpu_seconds,
     peak_rss_mb,
     rss_mb,
 )
-from ingrav.foundation.detection.regions import crop_frame, map_detections_to_frame
+from ingrav.foundation.detection.evaluation.metrics import (
+    AccuracyAccumulator,
+    AccuracyReport,
+    GroundTruth,
+    parse_ground_truth,
+)
+from ingrav.foundation.detection.postprocess.coords import map_detections_to_frame
+from ingrav.foundation.detection.preprocess.region import crop_frame
 from ingrav.foundation.detection.types import DetectionResult, FrameImage, ROIConfig, ensure_bgr
 
 LOGGER = logging.getLogger(__name__)

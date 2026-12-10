@@ -12,7 +12,7 @@ from typing import cast
 import cv2
 
 from ingrav.contracts.types import PRect
-from ingrav.foundation.detection.regions.cropper import roi_from_pixels
+from ingrav.foundation.detection.preprocess.region import roi_from_pixels
 from ingrav.foundation.detection.types import FrameImage, ROIConfig
 
 _WINDOW = "Module 01 ROI editor"

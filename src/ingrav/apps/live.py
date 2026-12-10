@@ -19,7 +19,7 @@ from ingrav.apps.evidence import EvidenceStore
 from ingrav.capabilities.tracking.iou import IouTracker, TrackedDetection
 from ingrav.contracts.types import PRect
 from ingrav.foundation.detection.backends import DetectionBackend, canonical_class
-from ingrav.foundation.detection.pipeline import DetectionPipeline, PipelineConfig
+from ingrav.foundation.detection.engine import DetectionPipeline, PipelineConfig
 from ingrav.foundation.detection.settings import MonitorConfig
 from ingrav.foundation.detection.types import Detection
 from ingrav.foundation.detection.types import ROIConfig as CoreROIConfig

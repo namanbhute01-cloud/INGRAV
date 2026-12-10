@@ -6,8 +6,8 @@ from pathlib import Path
 
 from ingrav.foundation.detection.backends.base import BackendError, DetectionBackend
 from ingrav.foundation.detection.backends.fake import FakeBackend
-from ingrav.foundation.detection.backends.mirage_backend import MirageBackend
-from ingrav.foundation.detection.backends.yolo_backend import YoloBackend
+from ingrav.foundation.detection.backends.mirage import MirageBackend
+from ingrav.foundation.detection.backends.yolo import YoloBackend
 from ingrav.foundation.detection.types import Detection
 
 BackendName = str
