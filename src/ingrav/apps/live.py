@@ -24,7 +24,7 @@ from ingrav.foundation.detection.settings import MonitorConfig
 from ingrav.foundation.detection.types import Detection
 from ingrav.foundation.detection.types import ROIConfig as CoreROIConfig
 from ingrav.foundation.storage.roi_store import ROIState
-from ingrav.foundation.video_source.reader import FramePacket, FrameReader
+from ingrav.foundation.video_source.manager import FramePacket, FrameReader
 
 LOGGER = logging.getLogger(__name__)
 

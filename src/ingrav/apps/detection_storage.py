@@ -23,7 +23,7 @@ from ingrav.contracts.types import Box, PRect
 from ingrav.foundation.storage.detections import DetectionRepository, ModelRunRepository
 from ingrav.foundation.storage.evidence import EvidenceRepository, EvidenceWriter, PathManager
 from ingrav.foundation.storage.records import RecordStore
-from ingrav.foundation.video_source.reader import FramePacket
+from ingrav.foundation.video_source.manager import FramePacket
 from ingrav.runtime.storage_config import DetectionsPolicy
 
 LOGGER = logging.getLogger(__name__)
