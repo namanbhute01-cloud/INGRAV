@@ -524,6 +524,12 @@ Namespaces currently in use:
 
 Unassigned evidence uses `_unassigned/{yyyy}-{mm}-{dd}/{camera_id}/{name}.{ext}`. Components are sanitised, the resolver rejects absolute paths and traversal, and the database stores only relative paths.
 
+`PathManager.build` and `PathManager.build_unassigned` accept an optional
+`class_name`. When it is given, a class directory is inserted immediately
+before the file name, so detection evidence for one class only lives in that
+class folder (for example `.../detection/truck/crop.jpg`). Evidence that is
+not detection-derived passes no `class_name` and keeps the template above.
+
 Write protocol:
 
 1. Insert `evidence_files` with `status=pending` and the intended `rel_path`.

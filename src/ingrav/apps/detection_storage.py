@@ -172,6 +172,7 @@ class DetectionRecorder:
                     "frame_seq": packet.seq,
                     "model_run_id": run_id,
                 },
+                class_name=detection.class_name,
             )
 
     def _warn(self, phase: str, camera_id: str, exc: BaseException) -> None:

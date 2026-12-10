@@ -31,6 +31,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `ingrav-inbound`; distribution renamed to `ingrav` 0.2.0.
 - Tests for storage records/evidence/detections, storage config, model
   registry, video source adapters, inbound goods and the inbound CLI.
+- Evidence paths can carry a class folder: `PathManager.build`/
+  `build_unassigned` and `EvidenceWriter.capture` accept an optional
+  `class_name`, and detection-derived crops pass the detection class, so
+  each class's images live in their own folder before the file name.
 
 ### Changed
 - The database filename remains `data/industrial_vision.db` and is defined once

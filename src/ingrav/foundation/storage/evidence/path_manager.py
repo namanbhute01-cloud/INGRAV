@@ -56,8 +56,14 @@ class PathManager:
         name: str,
         ext: str = "jpg",
         captured_at: datetime | None = None,
+        class_name: str | None = None,
     ) -> EvidencePath:
-        """Build a record-owned path and reject traversal."""
+        """Build a record-owned path and reject traversal.
+
+        When *class_name* is given, the class becomes its own directory
+        segment immediately before the file name, so detection evidence for
+        one class only lives in that class folder.
+        """
         when = (captured_at or utc_now()).astimezone(timezone.utc)
         fields = {
             "yyyy": f"{when:%Y}",
@@ -69,6 +75,8 @@ class PathManager:
             "ext": safe_component(ext.lstrip("."), field="ext"),
         }
         relative = self.template.format(**fields)
+        if class_name is not None:
+            relative = self._insert_class(relative, class_name)
         return self._checked(relative)
 
     def build_unassigned(
@@ -78,8 +86,13 @@ class PathManager:
         name: str,
         ext: str = "jpg",
         captured_at: datetime | None = None,
+        class_name: str | None = None,
     ) -> EvidencePath:
-        """Build a path for evidence that has no record yet."""
+        """Build a path for evidence that has no record yet.
+
+        When *class_name* is given, the class becomes its own directory
+        segment immediately before the file name.
+        """
         when = (captured_at or utc_now()).astimezone(timezone.utc)
         relative = UNASSIGNED_TEMPLATE.format(
             yyyy=f"{when:%Y}",
@@ -89,7 +102,17 @@ class PathManager:
             name=safe_component(name, field="name"),
             ext=safe_component(ext.lstrip("."), field="ext"),
         )
+        if class_name is not None:
+            relative = self._insert_class(relative, class_name)
         return self._checked(relative)
+
+    @staticmethod
+    def _insert_class(relative: str, class_name: str) -> str:
+        """Insert a sanitized class directory before the file name."""
+        parts = relative.split("/")
+        class_component = safe_component(class_name, field="class_name")
+        parts.insert(len(parts) - 1, class_component)
+        return "/".join(parts)
 
     def _checked(self, relative: str) -> EvidencePath:
         candidate = (self.root / relative).resolve()

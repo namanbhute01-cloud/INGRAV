@@ -213,8 +213,13 @@ class EvidenceWriter:
         captured_at: datetime | None = None,
         name: str | None = None,
         meta: Mapping[str, Any] | None = None,
+        class_name: str | None = None,
     ) -> EvidenceFile:
-        """Write one BGR frame/crop and return its stored or failed row."""
+        """Write one BGR frame/crop and return its stored or failed row.
+
+        When *class_name* is given, the path gets a class directory before
+        the file name.
+        """
         from ingrav.foundation.storage.codec import encode_jpeg
 
         when = captured_at or utc_now()
@@ -226,6 +231,7 @@ class EvidenceWriter:
                 camera_id=camera_id,
                 name=filename,
                 captured_at=when,
+                class_name=class_name,
             )
         else:
             destination = self.paths.build(
@@ -233,6 +239,7 @@ class EvidenceWriter:
                 role=role,
                 name=filename,
                 captured_at=when,
+                class_name=class_name,
             )
         return self.write_bytes(
             evidence_id=evidence_id,
