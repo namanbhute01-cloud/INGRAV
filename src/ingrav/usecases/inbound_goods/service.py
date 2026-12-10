@@ -18,10 +18,10 @@ from zoneinfo import ZoneInfo
 
 from ingrav.contracts.records import EvidenceFile, EvidenceStatus, Record
 from ingrav.contracts.status import VerificationStatus
-from ingrav.foundation.storage.detections import DetectionRepository
+from ingrav.foundation.storage.database.detections import DetectionRepository
+from ingrav.foundation.storage.database.records import RecordStore, utc_now
 from ingrav.foundation.storage.evidence import EvidenceRepository, EvidenceWriter, PathManager
 from ingrav.foundation.storage.exporters import Column, write_csv
-from ingrav.foundation.storage.records import RecordStore, utc_now
 from ingrav.usecases.inbound_goods.model import (
     CAMERA_ROLES,
     CHECKLIST_ITEMS,

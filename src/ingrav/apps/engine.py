@@ -50,7 +50,7 @@ from ingrav.contracts.types import PlateRecord, PRect, TrackedVehicle
 from ingrav.foundation.detection.backends import DetectionBackend, create_backend
 from ingrav.foundation.detection.settings import MonitorConfig
 from ingrav.foundation.storage.database import DATABASE_FILENAME, apply_app_migrations
-from ingrav.foundation.storage.records import RecordStore
+from ingrav.foundation.storage.database.records import RecordStore
 from ingrav.foundation.storage.roi_store import ROIState, ROIStore, ROIStoreError
 from ingrav.foundation.video_source.adapters.opencv import FrameImage, FrameSource, create_source
 from ingrav.foundation.video_source.manager import (

@@ -8,116 +8,31 @@ evidence exists.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 import sqlite3
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from ingrav.contracts.records import EvidenceFile, EvidenceStatus
-from ingrav.foundation.storage.records import RecordStore, StorageError, to_json, utc_now
+from ingrav.foundation.storage.database.records import (
+    RecordStore,
+    StorageError,
+    to_json,
+    utc_now,
+)
+from ingrav.foundation.storage.evidence.checksum import sha256_bytes
+from ingrav.foundation.storage.evidence.path_manager import (
+    DEFAULT_PATH_TEMPLATE,
+    EvidencePath,
+    PathError,
+    PathManager,
+)
 
 LOGGER = logging.getLogger(__name__)
-
-DEFAULT_PATH_TEMPLATE = "{yyyy}/{mm}/{dd}/{record_id}/{role}/{name}.{ext}"
-UNASSIGNED_TEMPLATE = "_unassigned/{yyyy}-{mm}-{dd}/{camera_id}/{name}.{ext}"
-
-
-class PathError(ValueError):
-    """An evidence path escaped its root or contained an unsafe component."""
-
-
-def _safe_component(value: str, *, field: str) -> str:
-    if not value or value in {".", ".."}:
-        raise PathError(f"{field} must not be empty or a dot segment")
-    cleaned = "".join(
-        character if character.isalnum() or character in "._-" else "_"
-        for character in value.strip()
-    )
-    if not cleaned or cleaned in {".", ".."}:
-        raise PathError(f"{field} contains no safe characters")
-    return cleaned[:120]
-
-
-@dataclass(frozen=True, slots=True)
-class EvidencePath:
-    """Absolute destination and the relative path stored in SQLite."""
-
-    relative: str
-    absolute: Path
-
-
-class PathManager:
-    """The only component that turns record/role/name into an evidence path."""
-
-    def __init__(self, root: str | Path, *, template: str = DEFAULT_PATH_TEMPLATE) -> None:
-        self.root = Path(root).expanduser().resolve()
-        self.template = template
-
-    def ensure_root(self) -> None:
-        """Create the evidence root if it does not exist."""
-        self.root.mkdir(parents=True, exist_ok=True)
-
-    def build(
-        self,
-        *,
-        record_id: str,
-        role: str,
-        name: str,
-        ext: str = "jpg",
-        captured_at: datetime | None = None,
-    ) -> EvidencePath:
-        """Build a record-owned path and reject traversal."""
-        when = (captured_at or utc_now()).astimezone(timezone.utc)
-        fields = {
-            "yyyy": f"{when:%Y}",
-            "mm": f"{when:%m}",
-            "dd": f"{when:%d}",
-            "record_id": _safe_component(record_id, field="record_id"),
-            "role": _safe_component(role, field="role"),
-            "name": _safe_component(name, field="name"),
-            "ext": _safe_component(ext.lstrip("."), field="ext"),
-        }
-        relative = self.template.format(**fields)
-        return self._checked(relative)
-
-    def build_unassigned(
-        self,
-        *,
-        camera_id: str,
-        name: str,
-        ext: str = "jpg",
-        captured_at: datetime | None = None,
-    ) -> EvidencePath:
-        """Build a path for evidence that has no record yet."""
-        when = (captured_at or utc_now()).astimezone(timezone.utc)
-        relative = UNASSIGNED_TEMPLATE.format(
-            yyyy=f"{when:%Y}",
-            mm=f"{when:%m}",
-            dd=f"{when:%d}",
-            camera_id=_safe_component(camera_id, field="camera_id"),
-            name=_safe_component(name, field="name"),
-            ext=_safe_component(ext.lstrip("."), field="ext"),
-        )
-        return self._checked(relative)
-
-    def _checked(self, relative: str) -> EvidencePath:
-        candidate = (self.root / relative).resolve()
-        if not candidate.is_relative_to(self.root):
-            raise PathError(f"evidence path escapes root: {relative!r}")
-        return EvidencePath(relative=Path(relative).as_posix(), absolute=candidate)
-
-    def resolve(self, relative: str) -> Path:
-        """Resolve a stored relative path, rejecting absolute/traversal input."""
-        path = Path(relative)
-        if path.is_absolute():
-            raise PathError("evidence path must be relative")
-        return self._checked(path.as_posix()).absolute
 
 
 def _evidence_from_row(row: sqlite3.Row) -> EvidenceFile:
@@ -369,7 +284,7 @@ class EvidenceWriter:
                 os.fsync(handle.fileno())
             os.replace(partial, final)
             self._fsync_directory(final.parent)
-            digest = hashlib.sha256(data).hexdigest()
+            digest = sha256_bytes(data)
             return self.repository.mark_stored(
                 pending.evidence_id,
                 sha256=digest,
@@ -400,80 +315,21 @@ class EvidenceWriter:
 
     def sweep(self, *, stale_minutes: int = 15) -> dict[str, int]:
         """Finalise pending rows whose file exists, fail the rest."""
-        cutoff = utc_now() - timedelta(minutes=stale_minutes)
-        finalised = failed = skipped = 0
-        for evidence in self.repository.list_by_status(EvidenceStatus.PENDING):
-            created = evidence.created_at or utc_now()
-            if created > cutoff:
-                skipped += 1
-                continue
-            try:
-                absolute = self.paths.resolve(evidence.rel_path)
-            except PathError:
-                self.repository.mark_failed(evidence.evidence_id, "invalid relative path")
-                failed += 1
-                continue
-            if not absolute.is_file():
-                self.repository.mark_failed(
-                    evidence.evidence_id, "file missing after pending write"
-                )
-                failed += 1
-                continue
-            data = absolute.read_bytes()
-            self.repository.mark_stored(
-                evidence.evidence_id,
-                sha256=hashlib.sha256(data).hexdigest(),
-                size=len(data),
-                width=None,
-                height=None,
-            )
-            finalised += 1
-        return {"finalised": finalised, "failed": failed, "skipped": skipped}
+        from ingrav.foundation.storage.evidence.sweeper import sweep_pending
+
+        return sweep_pending(self.repository, self.paths, stale_minutes=stale_minutes)
 
     def orphans(self) -> list[str]:
         """Return files under the evidence root that no row points at."""
-        known = {
-            evidence.rel_path
-            for status in EvidenceStatus
-            for evidence in self.repository.list_by_status(status)
-        }
-        found: list[str] = []
-        if not self.paths.root.is_dir():
-            return found
-        for path in sorted(self.paths.root.rglob("*")):
-            if not path.is_file():
-                continue
-            relative = path.relative_to(self.paths.root).as_posix()
-            if relative in known or relative.endswith(".partial"):
-                continue
-            # The manifest is generated from the rows and is not evidence.
-            if path.name == "manifest.json":
-                continue
-            found.append(relative)
-        return found
+        from ingrav.foundation.storage.evidence.sweeper import find_orphans
+
+        return find_orphans(self.repository, self.paths.root)
 
     def manifest(self, record_id: str) -> dict[str, Any]:
         """Build a deterministic manifest for one record."""
-        files = self.repository.list_for_record(record_id)
-        return {
-            "record_id": record_id,
-            "generated_at": utc_now().isoformat(timespec="milliseconds").replace("+00:00", "Z"),
-            "files": [
-                {
-                    "evidence_id": item.evidence_id,
-                    "role": item.role,
-                    "kind": item.kind,
-                    "camera_id": item.camera_id,
-                    "captured_at": item.captured_at.isoformat() if item.captured_at else None,
-                    "width": item.width,
-                    "height": item.height,
-                    "sha256": item.sha256,
-                    "rel_path": item.rel_path,
-                    "status": item.status.value,
-                }
-                for item in files
-            ],
-        }
+        from ingrav.foundation.storage.evidence.manifest import build_manifest
+
+        return build_manifest(record_id, self.repository.list_for_record(record_id))
 
     def write_manifest(self, record_id: str, *, path: Path | None = None) -> Path:
         """Write ``manifest.json`` atomically inside the record's evidence folder."""

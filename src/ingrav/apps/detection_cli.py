@@ -26,12 +26,12 @@ import cv2
 from ingrav.apps.video_samples import load_video_samples
 from ingrav.foundation.detection import __version__
 from ingrav.foundation.detection.backends import BackendError, create_backend
+from ingrav.foundation.detection.engine import DetectionPipeline, PipelineConfig
 from ingrav.foundation.detection.evaluation import (
     hardware_summary,
     load_image_samples,
     run_benchmark,
 )
-from ingrav.foundation.detection.engine import DetectionPipeline, PipelineConfig
 from ingrav.foundation.detection.regions import interactive_edit, load_roi, save_roi
 from ingrav.foundation.detection.types import ROIConfig
 from ingrav.foundation.detection.visualization import render_result, save_image

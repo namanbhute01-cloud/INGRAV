@@ -5,8 +5,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from ingrav.foundation.storage.migrations import apply_migrations
-from ingrav.foundation.storage.schema import CORE_MIGRATIONS, PLATE_MIGRATIONS
+from ingrav.foundation.storage.database.migrations import apply_migrations
+from ingrav.foundation.storage.database.schema import CORE_MIGRATIONS, PLATE_MIGRATIONS
 
 # The filename every existing INGRAV install already uses.  Changing it would
 # silently point a running site at an empty database.

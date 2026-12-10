@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ingrav.contracts.status import VerificationStatus
-from ingrav.foundation.storage.records import RecordStore
+from ingrav.foundation.storage.database.records import RecordStore
 from ingrav.runtime.env import load_env_file
 from ingrav.runtime.storage_config import (
     StorageConfig,
