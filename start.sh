@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start Industrial Vision in the background and wait until the web UI answers.
+# Start INGRAV in the background and wait until the web UI answers.
 set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,19 +14,19 @@ else
   exit 1
 fi
 
-# Make `python -m industrial_vision.main` work even before `pip install -e .`.
+# Make `python -m ingrav` work even before `pip install -e .`.
 export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
 
 DATA_DIR="$ROOT/data"
 PID_FILE="$DATA_DIR/app.pid"
 LOG_FILE="$DATA_DIR/app.log"
-mkdir -p "$DATA_DIR" "$DATA_DIR/samples"
+mkdir -p "$DATA_DIR" "$ROOT/data/samples"
 
 is_our_process() {
   local pid="$1"
   [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null || return 1
   if [[ -r "/proc/$pid/cmdline" ]]; then
-    tr '\0' ' ' <"/proc/$pid/cmdline" | grep -q "industrial_vision.main" || return 1
+    tr '\0' ' ' <"/proc/$pid/cmdline" | grep -q "ingrav" || return 1
   fi
   return 0
 }
@@ -34,16 +34,16 @@ is_our_process() {
 if [[ -f "$PID_FILE" ]]; then
   OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
   if is_our_process "$OLD_PID"; then
-    echo "Industrial Vision is already running (PID $OLD_PID)."
+    echo "INGRAV is already running (PID $OLD_PID)."
     echo "Use ./stop.sh first, or open the preview in your browser."
     exit 0
   fi
   rm -f "$PID_FILE"
 fi
 
-if ! "$PYTHON" -m industrial_vision.main --check-config "$@" >/dev/null 2>&1; then
+if ! "$PYTHON" -m ingrav --check-config "$@" >/dev/null 2>&1; then
   echo "Configuration check failed:" >&2
-  "$PYTHON" -m industrial_vision.main --check-config "$@" >&2 || true
+  "$PYTHON" -m ingrav --check-config "$@" >&2 || true
   exit 2
 fi
 
@@ -56,8 +56,8 @@ read -r BIND_HOST PORT < <(
   "$PYTHON" - "$@" <<'PY'
 import sys
 
-from industrial_vision.config import load_configs
-from industrial_vision.main import build_parser
+from ingrav.runtime.config import load_configs
+from ingrav.apps.main import build_parser
 
 args = build_parser().parse_args(sys.argv[1:])
 app, _ = load_configs(args.config_dir)
@@ -71,8 +71,8 @@ if [[ "$BIND_HOST" == "0.0.0.0" || "$BIND_HOST" == "::" ]]; then
 fi
 HEALTH_URL="http://${URL_HOST}:${PORT}/api/health"
 
-echo "Starting Industrial Vision..."
-nohup "$PYTHON" -m industrial_vision.main "$@" >"$LOG_FILE" 2>&1 &
+echo "Starting INGRAV..."
+nohup "$PYTHON" -m ingrav "$@" >"$LOG_FILE" 2>&1 &
 APP_PID=$!
 echo "$APP_PID" >"$PID_FILE"
 
@@ -106,7 +106,6 @@ if [[ "$READY" -ne 1 ]]; then
   tail -n 30 "$LOG_FILE" >&2 || true
   if kill -0 "$APP_PID" 2>/dev/null; then
     kill -TERM "$APP_PID" 2>/dev/null || true
-    sleep 1
     kill -KILL "$APP_PID" 2>/dev/null || true
   fi
   rm -f "$PID_FILE"
@@ -115,7 +114,7 @@ fi
 
 cat <<EOF
 
-Industrial Vision is running.
+INGRAV is running.
   PID:      $APP_PID
   Preview:  http://${URL_HOST}:${PORT}/
   Health:   $HEALTH_URL

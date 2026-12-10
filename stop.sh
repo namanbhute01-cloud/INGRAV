@@ -1,31 +1,31 @@
 #!/usr/bin/env bash
-# Stop the background Industrial Vision process started by start.sh.
+# Stop the background INGRAV process started by start.sh.
 set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PID_FILE="$ROOT/data/app.pid"
 
 if [[ ! -f "$PID_FILE" ]]; then
-  echo "Industrial Vision is not running (no PID file)."
+  echo "INGRAV is not running (no PID file)."
   exit 0
 fi
 
 PID="$(cat "$PID_FILE" 2>/dev/null || true)"
 if [[ -z "$PID" ]] || ! kill -0 "$PID" 2>/dev/null; then
-  echo "Industrial Vision is not running (stale PID file removed)."
+  echo "INGRAV is not running (stale PID file removed)."
   rm -f "$PID_FILE"
   exit 0
 fi
 
 if [[ -r "/proc/$PID/cmdline" ]]; then
-  if ! tr '\0' ' ' <"/proc/$PID/cmdline" | grep -q "industrial_vision.main"; then
-    echo "error: PID $PID is not Industrial Vision; refusing to stop it." >&2
+  if ! tr '\0' ' ' <"/proc/$PID/cmdline" | grep -q "ingrav"; then
+    echo "error: PID $PID is not INGRAV; refusing to stop it." >&2
     echo "Remove $PID_FILE manually if it is stale." >&2
     exit 1
   fi
 fi
 
-echo "Stopping Industrial Vision (PID $PID)..."
+echo "Stopping INGRAV (PID $PID)..."
 kill -TERM "$PID" 2>/dev/null || true
 
 for _ in $(seq 1 40); do
