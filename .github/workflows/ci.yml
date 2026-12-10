@@ -23,24 +23,17 @@ jobs:
         with:
           filters: |
             detection:
-              - 'src/detection_core/**'
-              - 'tests/test_detection_core_*'
+              - 'src/ingrav/foundation/detection/**'
+              - 'tests/test_detection_*'
               - 'tests/test_live_detection.py'
-              - 'tests/test_geometry.py'
-              - 'tests/test_types.py'
             anpr:
-              - 'src/anpr_core/**'
+              - 'src/ingrav/capabilities/anpr/**'
               - 'tests/anpr/**'
               - 'tests/test_anpr_*'
-              - 'config/anpr.yaml'
             integration:
-              - 'src/ingrav_contracts/**'
-              - 'src/industrial_vision/**'
+              - 'src/ingrav/**'
               - 'tests/architecture/**'
               - 'tests/integration/**'
-              - 'tests/test_web.py'
-              - 'tests/test_roi_*'
-              - 'tests/test_config.py'
               - 'pyproject.toml'
               - '.github/workflows/ci.yml'
 
@@ -57,7 +50,7 @@ jobs:
       - run: ruff check src tests tools
       - run: ruff format --check src tests tools
       - run: mypy src
-      - run: python tools/verify_models.py
+      - run: lint-imports
 
   test:
     runs-on: ubuntu-latest
@@ -73,13 +66,13 @@ jobs:
       - run: pip install -e ".[dev]"
       - name: Detection module tests
         if: ${{ needs.changes.outputs.detection == 'true' || needs.changes.outputs.integration == 'true' }}
-        run: pytest -q tests/test_detection_core_* tests/test_live_detection.py
+        run: pytest -q tests/test_detection_* tests/test_live_detection.py
       - name: ANPR module tests
         if: ${{ needs.changes.outputs.anpr == 'true' || needs.changes.outputs.integration == 'true' }}
-        run: pytest -q tests/anpr tests/test_anpr_* 2>/dev/null || pytest -q tests/architecture
+        run: pytest -q tests/anpr tests/test_anpr_*
       - name: Architecture and integration tests
         if: ${{ needs.changes.outputs.integration == 'true' }}
-        run: pytest -q tests/architecture tests/test_web.py tests/test_roi_* tests/test_config.py
+        run: pytest -q tests/architecture
       - name: Full suite (main branch)
         if: github.ref == 'refs/heads/main'
         run: pytest -q

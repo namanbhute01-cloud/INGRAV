@@ -47,6 +47,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   are compatibility shims for one release and emit `DeprecationWarning`.
 - `industrial-vision` and `detection-core` console scripts remain as aliases.
 
+### Restructuring — target module layout (2026-12-10)
+- Detection now follows the target layout:
+  `preprocess/` (`region`, `resize`), `postprocess/` (`classmap`, `filters`,
+  `coords`), `backends/yolo/` + `backends/mirage/` (package `backend`
+  modules), `evaluation/metrics.py`, `evaluation/benchmark.py`,
+  `evaluation/report.py`, plus `registry.py` (model registry re-export),
+  `loader.py` (build a backend from a `ModelEntry`), `gate.py` (frame
+  sampling/motion gate) and `service.py` (one shared bounded-queue
+  detection service).
+- Storage now follows the target layout:
+  `database/` (SQLite helpers, schema, migrations, repositories),
+  `evidence/` (path manager, writer, manifest, checksum, sweeper),
+  `exporters/` (CSV, JSONL, JSON), plus `manager.py`, `ports.py`, `ids.py`,
+  `audit.py`, `retention.py` and `backup.py`.
+- Apps moved under `ingrav.apps.cli/` (`main`, `detection_cli`,
+  `inbound_cli`, `live`, `video_samples`); web stays in `ingrav.apps.web/`.
+- The inbound-goods use case re-homings: `transaction/` (`reducer`,
+  `checklist`, `lifecycle`, `correlation`, `service`), `rules/`,
+  `integration/` (PO, weighbridge ports), `templates/` (columns, receipt)
+  and `pipeline.py` (record type, camera roles, ID format). The old
+  `model.py` / `service.py` paths remain as shims.
+- `capabilities/cargo_inspection/` is an inert package so the capability
+  layer has its target home.
+- `.importlinter` gained the `cargo_inspection` capability sibling;
+  CI path filters now use `src/ingrav/**` and an import-linter job was added.
+
 ### Added — earlier V0.1 work
 - S0 scaffold: package layout, pinned dependencies, ruff/mypy/pre-commit, docs.
 - Pure core types, `WallClock` / `VideoClock`, ROI geometry and overlap maths.

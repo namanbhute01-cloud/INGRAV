@@ -24,9 +24,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ingrav import __version__
+from ingrav.apps.cli.live import LiveDetectionState, LiveDetectionWorker
 from ingrav.apps.detection_storage import DetectionRecorder
 from ingrav.apps.evidence import EvidenceStore
-from ingrav.apps.live import LiveDetectionState, LiveDetectionWorker
 from ingrav.capabilities.anpr.aggregate.aggregator import ConsensusPolicy
 from ingrav.capabilities.anpr.config import AnprConfig
 from ingrav.capabilities.anpr.detect.base import PlateDetector
@@ -52,7 +52,7 @@ from ingrav.foundation.detection.settings import MonitorConfig
 from ingrav.foundation.storage.database import DATABASE_FILENAME, apply_app_migrations
 from ingrav.foundation.storage.database.records import RecordStore
 from ingrav.foundation.storage.roi_store import ROIState, ROIStore, ROIStoreError
-from ingrav.foundation.video_source.adapters.opencv import FrameImage, FrameSource, create_source
+from ingrav.foundation.video_source.adapters import FrameImage, FrameSource, create_source
 from ingrav.foundation.video_source.manager import (
     FramePacket,
     FrameReader,

@@ -1,5 +1,5 @@
 """Allow ``python -m industrial_vision`` (deprecated; use ``python -m ingrav``)."""
 
-from ingrav.apps.main import main
+from ingrav.apps.cli.main import main
 
 raise SystemExit(main())

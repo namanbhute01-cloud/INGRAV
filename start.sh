@@ -57,7 +57,7 @@ read -r BIND_HOST PORT < <(
 import sys
 
 from ingrav.runtime.config import load_configs
-from ingrav.apps.main import build_parser
+from ingrav.apps.cli.main import build_parser
 
 args = build_parser().parse_args(sys.argv[1:])
 app, _ = load_configs(args.config_dir)

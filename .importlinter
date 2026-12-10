@@ -28,6 +28,7 @@ modules =
     ingrav.capabilities.tracking
     ingrav.capabilities.zone_events
     ingrav.capabilities.anpr
+    ingrav.capabilities.cargo_inspection
 
 [importlinter:contract:contracts-purity]
 name = Contracts import no runtime or model libraries

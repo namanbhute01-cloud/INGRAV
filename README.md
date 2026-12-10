@@ -160,10 +160,10 @@ explicit operator/rule action does. See the full command list with
 Module 02 is standalone and can be exercised without the web app:
 
 ```bash
-python -m ingrav.apps.detection_cli check
-python -m ingrav.apps.detection_cli preview --source data/samples/sample.mp4 \
+python -m ingrav.apps.cli.detection_cli check
+python -m ingrav.apps.cli.detection_cli preview --source data/samples/sample.mp4 \
   --backend yolo --frames 2
-python -m ingrav.apps.detection_cli benchmark --images /path/to/frames \
+python -m ingrav.apps.cli.detection_cli benchmark --images /path/to/frames \
   --backend yolo --backend mirage --json /tmp/bench.json
 ```
 

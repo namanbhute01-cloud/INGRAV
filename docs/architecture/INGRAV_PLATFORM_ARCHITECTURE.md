@@ -2,8 +2,8 @@
 
 **Reusable foundation for camera-based use cases:** Module 01 *Video Source* · Module 02 *Detection* · Module 03 *Storage*, with capabilities and use cases on top.
 
-**Status:** implementation baseline for `ingrav` 0.2.0 · **Updated:** 10 Dec 2026
-**Basis:** the local repository was read and exercised. Test results on this date: `668 passed, 8 skipped`, `ruff check` clean, `ruff format --check` clean, `mypy src` clean.
+**Status:** implementation baseline for `ingrav` 0.2.0 (target layout reached through staged, behaviour-preserving moves with deprecation shims) · **Updated:** 10 Dec 2026
+**Basis:** the local repository was read and exercised. Test results on this date: `718 passed, 8 skipped`, `ruff check` clean, `ruff format --check` clean, `mypy src` clean, `lint-imports` clean.
 **Supersedes:** `INGRAV_ARCHITECTURE.md` §4–§8 for structural layout. Domain designs for ANPR, events and the transaction record remain valid and are re-homed here.
 
 This document separates three things that the earlier draft mixed:
@@ -125,35 +125,56 @@ INGRAV/
 ├── config/                     app.yaml · cameras.yaml · anpr.yaml
 ├── models/registry.yaml        model ids → backend, weights, classes, licence
 ├── data/                       runtime only (gitignored)
-├── src/ingrav/
-│   ├── __init__.py             __version__ = "0.2.0"
-│   ├── __main__.py             python -m ingrav
-│   ├── contracts/
-│   │   ├── clock.py  geometry.py  frames.py  types.py
-│   │   ├── records.py          EvidenceFile · Record · LogEntry
-│   │   ├── status.py           VerificationStatus · glyph · is_verified
-│   │   └── interfaces/         detection · tracking · anpr · events
-│   ├── runtime/
-│   │   ├── config.py           YAML + ${ENV} + validation
-│   │   ├── env.py              .env loader
-│   │   ├── model_registry.py   models/registry.yaml parser/selection
-│   │   ├── storage_config.py   STORAGE_* contract
-│   │   ├── anpr_config.py  monitor.py  roi.py  bus.py  logging.py
-│   ├── foundation/
-│   │   ├── video_source/       stream.py · reader.py · core/*
-│   │   ├── detection/          pipeline.py · regions/* · backends/* ·
-│   │   │                       evaluation/* · visualization/* · settings.py
-│   │   └── storage/            database.py · migrations.py · schema.py ·
-│   │                           records.py · evidence.py · detections.py ·
-│   │                           exporters.py · roi_store.py · codec.py
-│   ├── capabilities/
-│   │   ├── tracking/           IoU tracker
-│   │   └── anpr/               detect/ocr/aggregate/store/worker/CLI/web API
-│   ├── usecases/inbound_goods/ model.py · service.py
-│   └── apps/
-│       ├── main.py  engine.py  live.py  evidence.py  video_samples.py
-│       ├── detection_cli.py  inbound_cli.py
-│       └── web/                app.py · routes.py · mjpeg.py
+└── src/ingrav/
+    ├── __init__.py             __version__ = "0.2.0"
+    ├── __main__.py             python -m ingrav
+    ├── contracts/
+    │   ├── frame.py  region.py  detection.py  evidence.py  record.py
+    │   ├── status.py  ids.py  messages.py  taxonomy.py  errors.py
+    │   ├── geometry.py  clock.py  frames.py  types.py
+    │   └── interfaces/         video_source · detection_backend · tracker ·
+    │                           recognizer · storage · tracking · events
+    ├── runtime/
+    │   ├── config/              settings.py · sources.py · validate.py
+    │   ├── pipeline/           graph.py · stages.py · lanes.py
+    │   ├── env.py  model_registry.py  storage_config.py  anpr_config.py
+    │   ├── monitor.py  roi.py  bus.py  logging.py
+    │   ├── queues.py           LatestValue / DropOldestQueue / LosslessQueue
+    │   └── registry.py  supervisor.py  health.py
+    ├── foundation/
+    │   ├── video_source/       manager.py · spec.py · health.py · reconnect.py
+    │   │                       adapters/ (base, opencv, webcam, rtsp, url,
+    │   │                       file, image_dir, push) · engines/ (base, opencv)
+    │   ├── detection/          engine.py · registry.py · loader.py · gate.py
+    │   │                       service.py · types.py · settings.py
+    │   │                       preprocess/ (region, resize) ·
+    │   │                       postprocess/ (classmap, filters, coords) ·
+    │   │                       backends/ (base, fake, registry, yolo/, mirage/) ·
+    │   │                       evaluation/ (metrics, benchmark, report, runner)
+    │   │                       regions/ (config, editor) · visualization/
+    │   └── storage/            manager.py · ports.py · ids.py · audit.py
+    │                       retention.py · backup.py · roi_store.py · codec.py
+    │                       database/ (sqlite, migrations, schema, repositories)
+    │                       evidence/ (path_manager, writer, manifest,
+    │                                 checksum, sweeper) · exporters/
+    │                       (csv, jsonl, json)
+    ├── capabilities/
+    │   ├── tracking/           IoU tracker
+    │   ├── zone_events/       trigger/state machine/event manager
+    │   ├── anpr/               detect/ocr/aggregate/store/worker/CLI/web API
+    │   └── cargo_inspection/ inert skeleton
+    ├── usecases/inbound_goods/
+    │   ├── pipeline.py         record type, camera roles, ID format
+    │   ├── transaction/        reducer.py · checklist.py · lifecycle.py
+    │   │                       correlation.py · service.py
+    │   ├── rules/              weight.py
+    │   ├── integration/       po.py · weighbridge/
+    │   └── templates/          columns.py · receipt.py
+    └── apps/
+        ├── cli/                main.py · detection_cli.py · inbound_cli.py
+        │                       live.py · video_samples.py
+        ├── web/                app.py · routes.py · mjpeg.py
+        ├── engine.py  evidence.py  detection_storage.py
 ├── tests/                      pytest, including tests/architecture/
 ├── tools/                      synthetic clip generator
 └── docs/
@@ -173,10 +194,10 @@ One distribution, `ingrav` 0.2.0. Console scripts:
 
 | Script | Entry point |
 |---|---|
-| `ingrav` | `ingrav.apps.main:main` |
-| `ingrav-detection` | `ingrav.apps.detection_cli:main` |
+| `ingrav` | `ingrav.apps.cli.main:main` |
+| `ingrav-detection` | `ingrav.apps.cli.detection_cli:main` |
 | `ingrav-anpr` | `ingrav.capabilities.anpr.main:main` |
-| `ingrav-inbound` | `ingrav.apps.inbound_cli:main` |
+| `ingrav-inbound` | `ingrav.apps.cli.inbound_cli:main` |
 | `industrial-vision`, `detection-core` | deprecated compatibility scripts |
 
 Optional extras remain `detect` (Ultralytics), `mirage` (Cactus), `anpr-fast`, `anpr-rapid`, `detection-core` and `dev`. Splitting foundation modules into separate distributions is **not** done; the import rules make it mechanical later if a second project needs it.
@@ -799,12 +820,12 @@ Rollback remains the `pre-restructure` tag; every stage is intended to be a smal
 | Stage | Deliverable | State |
 |---|---|---|
 | R0 | Baseline, tag, inventory | **Done.** |
-| R1 | contracts/runtime/import boundaries/shims | **Done** except import-linter and pydantic-settings. |
+| R1 | contracts/runtime/import boundaries/shims | **Done**; import-linter added (`.importlinter`, import-linter job in CI) and wired into the quality job; pydantic-settings still open. |
 | R2 | Module 01 sources and reader | **Done for OpenCV, RTSP/file/webcam/image_dir/url/push**; PyAV/record/probe CLI open. |
-| R3 | Module 02 registry/backends/pipeline | **Done for YOLO/Mirage/fake + registry selection**; shared service/hot reload open. |
+| R3 | Module 02 registry/backends/pipeline | **Done for YOLO/Mirage/fake + registry selection; frame gate, model loader and the shared detection service are in place**; hot reload open. |
 | R4 | Module 03 schema/evidence/exporters/CLI | **Done for records, evidence, detections, model runs, CSV/receipt/CLI**; retention/backup/outbox open. |
 | R5 | Foundation-only end-to-end + storage ports in web | **Not done**; live engine still writes legacy crops. |
-| R6 | Capabilities re-homed | ANPR and IoU tracking **done**; zone events/cargo **not done**. |
+| R6 | Capabilities re-homed | ANPR and IoU tracking **done**; zone events **not done**; `cargo_inspection/` is an inert skeleton. |
 | R7 | Inbound-goods v0 | Record lifecycle, verification, evidence and exports **done**; event-driven creation/operator UI **not done**. |
 | R8+ | Cargo, PO/weighbridge rules, hardware adaptivity, hardening | Not started. |
 
@@ -815,7 +836,7 @@ Rollback remains the `pre-restructure` tag; every stage is intended to be a smal
 3. Add a single storage writer/outbox path and route live evidence through `EvidenceWriter` instead of the legacy crop store.
 4. Add retention, disk guard, backup/restore and `storage verify/sweep/export` CLI commands.
 5. Add `tests` for the real RTSP path and accurate ANPR only when owner clips/credentials exist.
-6. Decide import-linter vs the pytest AST gate, then keep one.
+6. Keep the import-linter gate (layers, sibling independence, contracts purity) alongside the pytest AST checks, and refresh this document after each stage.
 
 ---
 
@@ -830,6 +851,6 @@ Rollback remains the `pre-restructure` tag; every stage is intended to be a smal
 | 5 | Evidence retention and who may export/edit | **Open.** |
 | 6 | SQLite → Postgres trigger criteria | **Open.** SQLite only today. |
 | 7 | `INV-{year}-{seq:05d}` format and yearly reset | **Implemented** with a year-scoped counter; owner confirmation still useful. |
-| 8 | Import-linter adoption and CI path filters | **Open.** |
+| 8 | Import-linter adoption and CI path filters | **Done** (`.importlinter`, import-linter job in CI, path filters use `src/ingrav/**`). |
 | 9 | API authentication/roles | **Open**; local-only today. |
 | 10 | ANPR accuracy/default detector | **Blocked** on labelled owner plate crops and gate clips. |

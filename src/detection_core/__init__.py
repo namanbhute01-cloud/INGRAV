@@ -17,7 +17,7 @@ _ALIASES: dict[str, str] = {
     "detection_core.types": "ingrav.foundation.detection.types",
     "detection_core.pipeline": "ingrav.foundation.detection.engine",
     "detection_core.env": "ingrav.runtime.env",
-    "detection_core.main": "ingrav.apps.detection_cli",
+    "detection_core.main": "ingrav.apps.cli.detection_cli",
     "detection_core.detection": "ingrav.foundation.detection.backends",
     "detection_core.detection.base": "ingrav.foundation.detection.backends.base",
     "detection_core.detection.fake": "ingrav.foundation.detection.backends.fake",

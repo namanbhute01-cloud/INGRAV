@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ingrav.apps.main import main
+from ingrav.apps.cli.main import main
 
 if __name__ == "__main__":
     raise SystemExit(main())
