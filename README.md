@@ -86,6 +86,14 @@ CAM_01_SOURCE_URL=rtsp://user:password@camera.local:554/stream1
 CAM_01_RTSP_TRANSPORT=tcp
 ```
 
+An Android phone running **IP Webcam** serves MJPEG on `/video`; the bare root
+URL is only the control page and will not decode:
+
+```dotenv
+CAM_01_SOURCE_TYPE=url
+CAM_01_SOURCE_URL=http://192.168.1.20:8080/video
+```
+
 ### Module 02 — detection
 
 `DETECTION_MODEL` selects an id from [`models/registry.yaml`](models/registry.yaml).

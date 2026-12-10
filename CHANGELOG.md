@@ -38,6 +38,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - ANPR, ROI/monitor configuration and logging moved to `ingrav.runtime` /
   `ingrav.capabilities`; imports inside the tree use the new paths.
 - `.env.example` documents the Module 01/02/03 contract.
+- `url` sources (HTTP MJPEG, RTMP, UDP/SRT) are treated as live, so an
+  interrupted stream triggers reconnect instead of being read as end-of-file;
+  README documents the Android IP Webcam `/video` endpoint.
 
 ### Deprecated
 - `industrial_vision`, `detection_core`, `anpr_core` and `ingrav_contracts`

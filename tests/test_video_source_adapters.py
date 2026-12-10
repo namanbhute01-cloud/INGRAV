@@ -105,6 +105,18 @@ def test_factory_selects_the_adapter(tmp_path: Path) -> None:
     webcam = create_source(_camera(SourceConfig(type="webcam", url=0)))
     assert isinstance(webcam, OpenCVFrameSource)
 
+    url_source = create_source(
+        _camera(SourceConfig(type="url", url="http://camera.local:8080/video"))
+    )
+    assert isinstance(url_source, OpenCVFrameSource)
+    assert url_source.is_live is True
+    assert image_source.is_live is False
+
+
+def test_url_source_passes_non_http_schemes_through() -> None:
+    source = OpenCVFrameSource(SourceConfig(type="url", url="rtmp://camera.local/live/stream"))
+    assert source._resolve_target() == "rtmp://camera.local/live/stream"
+
 
 @pytest.mark.parametrize(
     "source",

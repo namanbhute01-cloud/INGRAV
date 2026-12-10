@@ -315,7 +315,7 @@ Fetch frames and expose a reopenable source plus a supervised reader. No model, 
 | `file` | Recorded video; `loop`, `pace: realtime | max`. |
 | `webcam` | Integer index or `/dev/videoN`. |
 | `image_dir` | Natural filename order (`frame1`, `frame2`, `frame10`); optional loop. |
-| `url` | Any URL OpenCV can open (HTTP MJPEG, RTMP, UDP/SRT where the build supports it). |
+| `url` | Any URL OpenCV can open (HTTP MJPEG, RTMP, UDP/SRT where the build supports it); treated as live, so a stall triggers reconnect rather than end-of-file. |
 | `push` | In-process `PushFrameSource.push(frame)`; latest frame wins. No URL allowed. |
 
 `FrameSource` separates `grab()` (advance the decoder) from `retrieve()` (convert to BGR), so an unconsumed live stream stays at the live edge.

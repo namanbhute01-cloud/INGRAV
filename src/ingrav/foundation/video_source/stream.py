@@ -94,7 +94,7 @@ class OpenCVFrameSource(FrameSource):
 
     @property
     def is_live(self) -> bool:
-        return self._config.type in {"rtsp", "webcam"}
+        return self._config.type in {"rtsp", "webcam", "url"}
 
     @property
     def fps(self) -> float:
@@ -170,7 +170,7 @@ class OpenCVFrameSource(FrameSource):
             return int(url)
 
         assert isinstance(url, str)
-        if self._config.type == "rtsp":
+        if self._config.type in {"rtsp", "url"}:
             return url
 
         parts = urlsplit(url)
