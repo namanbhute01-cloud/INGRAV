@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
+from ingrav.contracts.taxonomy import CLASS_ALIASES, canonical_class
 from ingrav.foundation.detection.types import Detection, FrameImage
 
 
@@ -67,41 +68,11 @@ class DetectionBackend(ABC):
         self.unload()
 
 
-CLASS_ALIASES: dict[str, tuple[str, ...]] = {
-    "truck": (
-        "truck",
-        "lorry",
-        "semi",
-        "semi truck",
-        "trailer",
-        "tipper",
-        "tanker",
-        "dump truck",
-        "delivery truck",
-        "fire truck",
-    ),
-    "bus": ("bus", "coach", "minibus"),
-    "car": ("car", "suv", "sedan", "hatchback", "van", "pickup", "taxi"),
-    "motorcycle": ("motorcycle", "motorbike", "bike", "scooter"),
-}
-
-
-def canonical_class(raw_name: str, classes: tuple[str, ...]) -> str | None:
-    """Map an open-vocabulary or COCO label onto a configured class.
-
-    Matching is case-insensitive and supports aliases such as ``lorry`` for
-    ``truck`` and ``sports car`` for ``car``.  When ``classes`` is empty the
-    raw label is returned unchanged, which keeps the backend useful for
-    exploratory prompts without silently dropping objects.
-    """
-    name = raw_name.strip().lower()
-    if not name:
-        return None
-    if not classes:
-        return name
-    for target in classes:
-        key = target.strip().lower()
-        aliases = CLASS_ALIASES.get(key, (key,))
-        if name == key or any(alias in name for alias in aliases):
-            return key
-    return None
+__all__ = [
+    "CLASS_ALIASES",
+    "BackendError",
+    "BackendInfo",
+    "BackendUnavailableError",
+    "DetectionBackend",
+    "canonical_class",
+]

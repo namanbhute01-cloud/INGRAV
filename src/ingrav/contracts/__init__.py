@@ -8,6 +8,7 @@ NumPy; it must never import an application package or a module package.
 from __future__ import annotations
 
 from .clock import Clock, VideoClock, WallClock
+from .detection import DetectionFrame, ModelInfo, RawDetection, RegionSpec
 from .frames import FrameImage, FramePacket, MaskImage
 from .geometry import (
     bottom_center_inside,
@@ -57,6 +58,7 @@ __all__ = [
     "Clock",
     "CloseReason",
     "Detection",
+    "DetectionFrame",
     "Event",
     "EventStatus",
     "EvidenceFile",
@@ -66,6 +68,7 @@ __all__ = [
     "FrameRef",
     "LogEntry",
     "MaskImage",
+    "ModelInfo",
     "NRect",
     "OcrResult",
     "OverlapMetrics",
@@ -76,7 +79,9 @@ __all__ = [
     "PlateReading",
     "PlateRecord",
     "PlateStatus",
+    "RawDetection",
     "Record",
+    "RegionSpec",
     "TrackObs",
     "TrackedVehicle",
     "VerificationStatus",

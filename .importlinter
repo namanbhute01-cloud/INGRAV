@@ -1,0 +1,54 @@
+[importlinter]
+root_package = ingrav
+include_external_packages = True
+
+[importlinter:contract:layers]
+name = INGRAV layers point downward
+type = layers
+layers =
+    ingrav.apps
+    ingrav.usecases
+    ingrav.capabilities
+    ingrav.foundation
+    ingrav.runtime
+    ingrav.contracts
+
+[importlinter:contract:foundation-independence]
+name = Foundation modules are siblings
+type = independence
+modules =
+    ingrav.foundation.video_source
+    ingrav.foundation.detection
+    ingrav.foundation.storage
+
+[importlinter:contract:capability-independence]
+name = Capability modules are siblings
+type = independence
+modules =
+    ingrav.capabilities.tracking
+    ingrav.capabilities.zone_events
+    ingrav.capabilities.anpr
+
+[importlinter:contract:contracts-purity]
+name = Contracts import no runtime or model libraries
+type = forbidden
+source_modules =
+    ingrav.contracts
+forbidden_modules =
+    cv2
+    fastapi
+    pydantic
+    psutil
+    yaml
+    ultralytics
+    cactus
+    onnxruntime
+    paddleocr
+    rapidocr_onnxruntime
+    fast_alpr
+    fast_plate_ocr
+    ingrav.apps
+    ingrav.capabilities
+    ingrav.foundation
+    ingrav.runtime
+    ingrav.usecases
