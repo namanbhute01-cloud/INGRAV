@@ -53,6 +53,7 @@ ingrav = "ingrav.apps.cli.main:main"
 ingrav-detection = "ingrav.apps.cli.detection_cli:main"
 ingrav-anpr = "ingrav.capabilities.anpr.main:main"
 ingrav-inbound = "ingrav.apps.cli.inbound_cli:main"
+ingrav-storage = "ingrav.apps.cli.storage_cli:main"
 # Deprecated names kept for one release.
 industrial-vision = "industrial_vision.main:main"
 detection-core = "detection_core.main:main"

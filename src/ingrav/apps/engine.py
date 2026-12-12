@@ -26,7 +26,6 @@ from numpy.typing import NDArray
 from ingrav import __version__
 from ingrav.apps.cli.live import LiveDetectionState, LiveDetectionWorker
 from ingrav.apps.detection_storage import DetectionRecorder
-from ingrav.apps.evidence import EvidenceStore
 from ingrav.capabilities.anpr.aggregate.aggregator import ConsensusPolicy
 from ingrav.capabilities.anpr.config import AnprConfig
 from ingrav.capabilities.anpr.detect.base import PlateDetector
@@ -51,6 +50,7 @@ from ingrav.foundation.detection.backends import DetectionBackend, create_backen
 from ingrav.foundation.detection.settings import MonitorConfig
 from ingrav.foundation.storage.database import DATABASE_FILENAME, apply_app_migrations
 from ingrav.foundation.storage.database.records import RecordStore
+from ingrav.foundation.storage.exporters import ExportReport, StorageExporter
 from ingrav.foundation.storage.roi_store import ROIState, ROIStore, ROIStoreError
 from ingrav.foundation.video_source.adapters import FrameImage, FrameSource, create_source
 from ingrav.foundation.video_source.manager import (
@@ -73,6 +73,7 @@ _PLACEHOLDER_SIZE = (960, 540)
 _PLACEHOLDER_QUALITY = 70
 _FRAME_BOUNDARY = b"--frame\r\n"
 _RETENTION_INTERVAL_S = 24 * 60 * 60
+_EXPORT_INTERVAL_S = 60.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,7 +98,6 @@ class VisionEngine:
         source_factory: Callable[[CameraConfig], FrameSource] | None = None,
         roi_store: ROIStore | None = None,
         backend_factory: Callable[[CameraConfig], DetectionBackend] | None = None,
-        evidence_directory: Path | None = None,
         anpr_config: AnprConfig | None = None,
         event_bus: EventBus | None = None,
         plate_store: PlateStore | None = None,
@@ -109,13 +109,13 @@ class VisionEngine:
         self._backend_factory = backend_factory or _build_backend
         self._roi_store = roi_store
         self._roi_lock = threading.Lock()
-        self._evidence_store = EvidenceStore(
-            evidence_directory or app_config.data_dir / "detectedstuff"
-        )
         self._storage_config = storage_config
         self._detection_recorder: DetectionRecorder | None = None
         self._record_store: RecordStore | None = None
         self._storage_error: str | None = None
+        self._export_thread: threading.Thread | None = None
+        self._export_stop = threading.Event()
+        self._export_status: dict[str, object] = {"enabled": False}
         self._anpr_config = anpr_config
         self._event_bus = event_bus
         self._plate_store = plate_store
@@ -212,19 +212,29 @@ class VisionEngine:
     def _start_detection_storage(self) -> None:
         """Open Module 03 for live detections, fail-soft.
 
-        A storage problem must not stop cameras or detection, so the recorder
-        stays ``None`` and the legacy crop store remains the fallback.
+        A storage problem must not stop cameras or detection, but it also must
+        not silently fall back to the legacy ``data/detectedstuff`` writer: the
+        recorder stays ``None`` and storage health reports the failure.
         """
         if self._storage_config is None or not self._storage_config.enabled:
             return
         store: RecordStore | None = None
+        recorder: DetectionRecorder | None = None
         try:
             store = RecordStore(self._storage_config.db_path)
+            config = self._storage_config
             recorder = DetectionRecorder(
                 store,
-                self._storage_config.evidence_root,
-                detections_policy=self._storage_config.detections_policy,
-                jpeg_quality=self._storage_config.image_quality,
+                config.evidence_root,
+                detections_policy=config.detections_policy,
+                detection_image_mode=config.detection_image_mode,
+                capture_interval_s=config.capture_interval_s,
+                max_images_per_track=config.max_images_per_track,
+                save_detection_crops=config.save_detection_crops,
+                save_annotated_frames=config.save_annotated_frames,
+                image_format=config.image_format,
+                jpeg_quality=config.image_quality,
+                min_free_gb=config.min_free_gb,
             )
             for camera in self._cameras.values():
                 if camera.detector.backend == "none":
@@ -249,6 +259,11 @@ class VisionEngine:
                 "Detection storage unavailable; continuing without Module 03 persistence: %s",
                 exc,
             )
+            if recorder is not None:
+                try:
+                    recorder.finish()
+                except Exception:  # pragma: no cover - best effort
+                    LOGGER.debug("recorder shutdown failed during startup")
             if store is not None:
                 try:
                     store.close()
@@ -258,14 +273,86 @@ class VisionEngine:
         self._record_store = store
         self._detection_recorder = recorder
         self._storage_error = None
+        self._export_status = {
+            "enabled": self._storage_config.csv_auto_export
+            or self._storage_config.export_on_shutdown,
+            "auto": self._storage_config.csv_auto_export,
+            "on_shutdown": self._storage_config.export_on_shutdown,
+            "last_export": None,
+            "error": None,
+        }
+        if self._storage_config.csv_auto_export:
+            self._start_export_thread()
+
+    def _start_export_thread(self) -> None:
+        """Regenerate CSV exports periodically without touching the video loop."""
+        self._export_stop.clear()
+        self._export_thread = threading.Thread(
+            target=self._run_exports,
+            name="storage-export",
+            daemon=True,
+        )
+        self._export_thread.start()
+
+    def _run_exports(self) -> None:
+        while not self._export_stop.wait(_EXPORT_INTERVAL_S):
+            self.export_storage_csv()
+
+    def export_storage_csv(self) -> ExportReport | None:
+        """Regenerate the Module 03 CSVs from SQLite; never raise to callers."""
+        store = self._record_store
+        config = self._storage_config
+        if store is None or config is None:
+            return None
+        try:
+            report = StorageExporter(
+                store,
+                config.export_root,
+                evidence_root=config.evidence_root,
+            ).export_detection_dataset()
+        except Exception as exc:  # fail soft: export must not stop the app
+            self._export_status["error"] = f"{type(exc).__name__}: {exc}"[:300]
+            LOGGER.error("Storage CSV export failed: %s", exc)
+            return None
+        self._export_status["last_export"] = datetime.now(timezone.utc).isoformat(
+            timespec="seconds"
+        )
+        self._export_status["rows"] = report.rows
+        self._export_status["files"] = [str(item.path) for item in report.files]
+        self._export_status["missing_files"] = report.missing_files
+        self._export_status["error"] = "; ".join(report.errors) if report.errors else None
+        return report
 
     def _stop_detection_storage(self) -> None:
         recorder = self._detection_recorder
         store = self._record_store
+        config = self._storage_config
         self._detection_recorder = None
         self._record_store = None
+        self._export_stop.set()
+        export_thread = self._export_thread
+        if export_thread is not None:
+            export_thread.join(timeout=3.0)
+        self._export_thread = None
         if recorder is not None:
             recorder.finish()
+        if store is not None and config is not None and config.export_on_shutdown:
+            try:
+                report = StorageExporter(
+                    store,
+                    config.export_root,
+                    evidence_root=config.evidence_root,
+                ).export_detection_dataset()
+                self._export_status["last_export"] = datetime.now(timezone.utc).isoformat(
+                    timespec="seconds"
+                )
+                self._export_status["rows"] = report.rows
+                self._export_status["files"] = [str(item.path) for item in report.files]
+                self._export_status["missing_files"] = report.missing_files
+                self._export_status["error"] = "; ".join(report.errors) if report.errors else None
+            except Exception as exc:  # pragma: no cover - shutdown best effort
+                self._export_status["error"] = f"{type(exc).__name__}: {exc}"[:300]
+                LOGGER.warning("Storage CSV export on shutdown failed: %s", exc)
         if store is not None:
             try:
                 store.close()
@@ -288,7 +375,9 @@ class VisionEngine:
     def storage_health(self) -> dict[str, object]:
         """Report Module 03 availability without exposing paths or plate text."""
         if self._detection_recorder is not None:
-            return self._detection_recorder.health()
+            result = self._detection_recorder.health()
+            result["export"] = dict(self._export_status)
+            return result
         if self._storage_config is None:
             return {"enabled": False, "reason": "not_configured"}
         if not self._storage_config.enabled:
@@ -387,7 +476,6 @@ class VisionEngine:
             sample_fps=camera.sampling.sample_fps,
             imgsz_min=detector.imgsz_min,
             imgsz_max=detector.imgsz_max,
-            evidence_store=None if recorder is not None else self._evidence_store,
             result_callback=(
                 self._on_detections if recorder is not None or self.anpr_enabled else None
             ),

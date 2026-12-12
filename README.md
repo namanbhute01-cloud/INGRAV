@@ -11,15 +11,20 @@ ANPR) and use cases (inbound goods) on top. One importable package lives under
 `src/ingrav/`; the old top-level packages remain as deprecation shims for one
 release.
 
-**Current state (10 Dec 2026):** platform restructure and Module 03 foundation
-are implemented. Video sources (RTSP/file/webcam/image directory/URL/push),
+**Current state (12 Dec 2026):** platform restructure and Module 03 storage are
+implemented. Video sources (RTSP/file/webcam/image directory/URL/push),
 registry-driven detection (YOLO/Mirage/fake), tracking, ANPR (disabled by
 default), generic records/evidence/detections/model runs, CSV/receipt exports
-and the inbound-goods record lifecycle all have tests. The live engine still
-writes legacy detection crops; zone-event-driven records, retention jobs and
-the disk-free guard are not wired yet. ANPR accuracy remains **unmeasured**
-pending labelled owner footage. No accuracy or speed claim is made beyond the
-benchmarks in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+and the inbound-goods record lifecycle all have tests. Accepted live detections
+now persist through Module 03 on a bounded storage worker: detection rows,
+model-run provenance and one clean detection folder under
+`data/events/detections/` (`cars/`, `trucks/`, `buses/` and one combined
+`detections.csv`); the legacy `data/detectedstuff/` writer is no longer on the
+live path. Zone-event-driven record creation and retention
+jobs remain open. ANPR accuracy
+remains **unmeasured** pending labelled owner footage. No accuracy or speed
+claim is made beyond the benchmarks in
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ## Modules and layers
 
@@ -65,10 +70,11 @@ Stop with `./stop.sh`. Runtime state stays under `data/` (never committed):
 |---|---|
 | `data/app.pid`, `data/app.log` | background process and JSON log |
 | `data/industrial_vision.db` | records, ROI, monitor and plate-registry tables |
-| `data/events/` | Module 03 evidence root (when the pipeline attaches evidence) |
-| `data/exports/` | generated CSV/receipt exports |
+| `data/events/detections/` | one detection folder: `cars/`, `trucks/`, `buses/` and the combined `detections.csv` |
+| `data/events/records/` | record-owned entry/plate/cargo/weighbridge evidence |
+| `data/exports/` | optional audit CSVs from `ingrav-storage export --full`: `evidence_index`, `model_runs`, `inbound_events` |
 | `data/samples/` | local sample clips |
-| `data/detectedstuff/` | legacy accepted-detection crops |
+| `data/detectedstuff/` | historical legacy crops; no new files are written here |
 | `data/evidence/plates/` | ANPR plate evidence (disabled by default) |
 
 ## Modules 01–03
@@ -129,14 +135,66 @@ STORAGE_EVIDENCE_ROOT=data/events
 STORAGE_EXPORT_ROOT=data/exports
 STORAGE_IMAGE_FORMAT=jpg
 STORAGE_IMAGE_QUALITY=90
-STORAGE_DETECTIONS_POLICY=events_only
+STORAGE_DETECTIONS_POLICY=all           # all | events_only | off
+STORAGE_DETECTION_IMAGE_MODE=first      # first | best | interval | all
+STORAGE_DETECTION_LAYOUT=class_first
+STORAGE_SAVE_DETECTION_CROPS=true
+STORAGE_SAVE_ANNOTATED_FRAMES=false
+STORAGE_CAPTURE_INTERVAL_S=2
+STORAGE_MAX_IMAGES_PER_TRACK=100
+STORAGE_CSV_AUTO_EXPORT=false
+STORAGE_EXPORT_ON_SHUTDOWN=true
 STORAGE_MIN_FREE_GB=5
 ```
+
+Everything detected lands in one folder, with one class subfolder per vehicle
+type and one combined CSV:
+
+```
+data/events/detections/
+  cars/2026-12-12_12-15-30_CAM_01_track_0001_EV-a2821dc39d4d4285.jpg
+  trucks/2026-12-12_12-16-02_CAM_01_track_0002_EV-1b04e4c7b6de5190.jpg
+  buses/...
+  detections.csv
+```
+
+Classes are lower-case canonical names in SQLite (`lorry` → `truck`,
+`motorbike` → `motorcycle`); the operator-facing folders are plural
+(`cars`, `trucks`, `buses`). An unknown or unsafe label becomes `unknown`.
+Track ids come from the tracker — a detection without one is labelled
+`untracked`, never a fabricated id. Record-owned evidence keeps the record
+layout `data/events/records/{INV-...}/{role}/...`.
+
+The inference thread only copies a crop and enqueues a bounded job. A single
+storage worker encodes images, writes evidence and touches SQLite, so a slow
+disk never blocks the camera or detector. Queue drops, failed writes and the
+last error are reported by `/api/health` under `storage`.
+
+`STORAGE_DETECTIONS_POLICY` controls rows: `all` (default) persists every
+accepted detection, `events_only` only detections already linked to a record,
+`off` persists nothing. `STORAGE_DETECTION_IMAGE_MODE` controls crops per track:
+`first`, `best`, `interval` (`STORAGE_CAPTURE_INTERVAL_S`) or `all` (bounded by
+`STORAGE_MAX_IMAGES_PER_TRACK`). Use `first` for one image per vehicle, or
+`all` to collect every accepted crop.
 
 Evidence writes are staged: a `pending` row, a temp file, `fsync`, an atomic
 replace, then `stored` with SHA-256/size; failures become `failed` and are
 reported. A sweep finalises or fails stale rows. Record snapshots form a hash
 chain. Only one `RecordStore` writer exists per database path.
+
+Regenerate and verify exports at any time:
+
+```bash
+ingrav-storage export         # one combined data/events/detections/detections.csv
+ingrav-storage export --full  # plus optional audit CSVs under data/exports/
+ingrav-storage health         # row counts + stored rows whose file is missing
+```
+
+`detections.csv` is rebuilt from SQLite with an atomic replace, so running the
+command twice produces identical bytes. It carries the class, confidence, box,
+track, model provenance, evidence path/status and record link for every
+detection. `--full` additionally writes `evidence_index.csv`,
+`model_runs.csv` and `inbound_events.csv` for audit.
 
 ### Inbound-goods CLI
 
@@ -178,9 +236,12 @@ The deprecated `detection-core` script still works.
   persistence and hot-apply.
 - Inference runs **only** on the padded crop; the full frame is never sent to
   the detector.
-- Accepted tracked detections are currently written as JPEG crops under
-  `data/detectedstuff/` by the legacy evidence store. Routing them through
-  Module 03 evidence and zone events is the next integration step.
+- Accepted tracked detections are persisted by Module 03: detection rows,
+  model-run provenance and crops under one detection folder
+  (`data/events/detections/cars|trucks|buses/`) plus one combined
+  `detections.csv`. Persistence policy and crop frequency are configuration,
+  not code. Zone events still do not create inbound records automatically;
+  `events_only` is available for record-linked-only capture.
 
 ## Tests and quality
 
@@ -193,10 +254,11 @@ The deprecated `detection-core` script still works.
 python tools/verify_models.py
 ```
 
-Current result (10 Dec 2026): **668 passed, 8 skipped**; ruff check/format and
+Current result (12 Dec 2026): **753 passed, 8 skipped**; ruff check/format and
 mypy are clean. The suite covers geometry/config, reconnect and lag, ROI
 persistence, live fake-backend detection, preview overlays, migrations, model
-registry selection, storage records/evidence/detections, inbound goods and CLI,
+registry selection, storage records/evidence/detections, detection capture
+modes and class paths, SQLite-driven CSV idempotency, inbound goods and CLI,
 video source adapters, ANPR and architecture import boundaries. Pure modules
 must stay ≥ 90 % covered. Real backends are opt-in with
 `INGRAV_RUN_REAL_BACKENDS=1`.
@@ -230,6 +292,7 @@ tools/                      synthetic clip, model verifier, benchmarks
 - [`docs/REPO_MAP.md`](docs/REPO_MAP.md) — file map
 - [`docs/MODULE_01.md`](docs/MODULE_01.md) — detection core
 - [`docs/modules/MODULE_02.md`](docs/modules/MODULE_02.md) — ANPR core, CLI and benchmark
+- [`docs/modules/MODULE_03.md`](docs/modules/MODULE_03.md) — storage, detection evidence, exports and validation
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — measured backend comparison
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — decisions and deviations
 - [`docs/CONFIG.md`](docs/CONFIG.md) — configuration reference
@@ -245,9 +308,12 @@ tools/                      synthetic clip, model verifier, benchmarks
 - The IoU tracker is a stopgap; it has no Kalman motion model and no explicit
   track-exit event.
 - Zone-event/record lifecycle, event-driven inbound creation, retention jobs,
-  backup/restore, the disk-free guard and the operator UI are not implemented.
-- Live detections are not yet linked to `inbound_visit` records; `ingrav-inbound`
-  is usable from the CLI and code, not from the live preview.
+  backup/restore, outbox delivery and the operator record UI are not
+  implemented. The evidence writer does enforce `STORAGE_MIN_FREE_GB`.
+- Live detections are not yet linked to `inbound_visit` records. The default
+  `STORAGE_DETECTIONS_POLICY=all` still saves every accepted detection; choose
+  `events_only` if you only want record-linked detections. `ingrav-inbound` is
+  usable from the CLI and code, not from the live preview.
 - ANPR accuracy is **unmeasured** until labelled owner footage exists; the
   registry, API, UI and live wiring are in place. `config/anpr.yaml` stays
   `enabled: false`.

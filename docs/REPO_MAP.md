@@ -1,8 +1,8 @@
 # INGRAV — Repository Map (current)
 
-**Updated:** 2026-12-10 · **Branch:** `feature/r1-platform-layout`
-**Scope:** the `src/ingrav` namespace after the behaviour-preserving
-restructuring toward the target module layout.
+**Updated:** 2026-12-12 · **Branch:** `main`
+**Scope:** the `src/ingrav` namespace after the platform restructuring and the
+live-detection → Module 03 storage integration.
 
 ---
 
@@ -59,9 +59,11 @@ Shared services: `config/` (`settings`, `sources`, `validate`), `pipeline/`
   `runner`), `regions/` (`config`, `editor`) and `visualization/`.
 - `storage/`: `manager.py`, `ports.py`, `ids.py`, `audit.py`, `retention.py`,
   `backup.py`, `roi_store.py`, `codec.py`,
-  `database/` (SQLite helpers, schema, migrations, repositories), `evidence/`
-  (path manager, writer, manifest, checksum, sweeper) and `exporters/`
-  (CSV, JSONL, JSON).
+  `database/` (SQLite helpers, schema v1+v2, namespaced migrations,
+  `records`/`detections`/`model_runs` repositories), `evidence/`
+  (path manager incl. `build_detection`, staged writer incl.
+  `capture_detection`, manifest, checksum, sweeper) and `exporters/`
+  (CSV, JSONL, JSON, `datasets.StorageExporter`).
 
 ### 2.4 `src/ingrav/capabilities/`
 
@@ -82,10 +84,11 @@ Shared services: `config/` (`settings`, `sources`, `validate`), `pipeline/`
 
 ### 2.6 `src/ingrav/apps/`
 
-- `cli/`: `main.py`, `detection_cli.py`, `inbound_cli.py`, `live.py`,
-  `video_samples.py`.
+- `cli/`: `main.py`, `detection_cli.py`, `inbound_cli.py`, `storage_cli.py`,
+  `live.py`, `video_samples.py`.
 - `web/`: `app.py`, `routes.py`, `mjpeg.py`, `static/`.
-- `engine.py`, `evidence.py`, `detection_storage.py` are shared app wiring.
+- `engine.py` and `detection_storage.py` are shared app wiring.
+- `evidence.py` is a deprecated legacy crop store with no live call sites.
 
 ### 2.7 Top-level compatibility shims
 
@@ -94,9 +97,32 @@ Shared services: `config/` (`settings`, `sources`, `validate`), `pipeline/`
 
 ---
 
-## 3. Quality gates
+## 3. Live detection storage path
 
-`pytest` (718 passed, 8 skipped as of 2026-12-10),
+```
+LiveDetectionWorker (inference thread)
+  └─ result_callback → VisionEngine._on_detections
+       └─ DetectionRecorder.accept (copy/clamp crop, enqueue, never DB/disk)
+            └─ storage worker thread
+                 ├─ DetectionRepository.append
+                 ├─ capture policy (first|best|interval|all)
+                 ├─ EvidenceWriter.capture_detection
+                 │    (pending → .partial → fsync → replace → stored/failed)
+                 └─ DetectionRepository.set_evidence
+```
+
+Detection evidence layout:
+`data/events/detections/{plural-class}/{yyyy-mm-dd_HH-MM-SS}_{camera}_{track|untracked}_{evidence_id}.jpg`
+with flat `cars/`, `trucks/`, `buses/` folders and one combined
+`data/events/detections/detections.csv`.
+Record-owned evidence keeps `data/events/records/{INV-...}/{role}/...`.
+`ingrav-storage export` rebuilds the combined CSV; `--full` adds the optional
+audit CSVs (`evidence_index.csv`, `model_runs.csv`, `inbound_events.csv`).
+`ingrav-storage health` checks stored paths.
+
+## 4. Quality gates
+
+`pytest` (753 passed, 8 skipped as of 2026-12-12),
 `ruff check src tests tools`,
 `ruff format --check src tests tools`,
 `mypy src`,

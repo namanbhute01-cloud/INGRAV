@@ -1,4 +1,4 @@
-# Configuration (V0.1)
+# Configuration
 
 Configuration is YAML validated by pydantic v2 at start-up. Three files are
 read from the directory passed to `--config-dir` (default `./config`):
@@ -270,6 +270,80 @@ anpr:
 Relative paths (`data_dir`, `models/...`) resolve from the process working
 directory. The shipped file keeps `enabled: false` because detector/OCR choice
 and accuracy remain pending owner footage (see `docs/DECISIONS.md`).
+
+---
+
+## Module 03 storage (`.env`)
+
+Storage is configured directly from the environment (`.env` is loaded before
+the YAML). `STORAGE_*` values are validated once at start-up; an invalid value
+names the variable and never prints its value. Paths are relative to the
+process working directory unless absolute.
+
+```dotenv
+STORAGE_BACKEND=sqlite
+STORAGE_DB_PATH=data/industrial_vision.db
+STORAGE_EVIDENCE_ROOT=data/events
+STORAGE_EXPORT_ROOT=data/exports
+STORAGE_IMAGE_FORMAT=jpg
+STORAGE_IMAGE_QUALITY=90
+STORAGE_DETECTIONS_POLICY=all
+STORAGE_DETECTION_IMAGE_MODE=first
+STORAGE_DETECTION_LAYOUT=class_first
+STORAGE_SAVE_DETECTION_CROPS=true
+STORAGE_SAVE_ANNOTATED_FRAMES=false
+STORAGE_CAPTURE_INTERVAL_S=2
+STORAGE_MAX_IMAGES_PER_TRACK=100
+STORAGE_CSV_AUTO_EXPORT=false
+STORAGE_EXPORT_ON_SHUTDOWN=true
+STORAGE_MIN_FREE_GB=5
+```
+
+| Variable | Default | Allowed / meaning |
+|---|---|---|
+| `STORAGE_BACKEND` | `sqlite` | `sqlite` or `none` (no record store; detection still runs). |
+| `STORAGE_DB_PATH` | `{data_dir}/industrial_vision.db` | SQLite file; existing databases upgrade in place. |
+| `STORAGE_EVIDENCE_ROOT` | `{data_dir}/events` | Root for detection and record evidence. |
+| `STORAGE_EXPORT_ROOT` | `{data_dir}/exports` | Root for the optional `ingrav-storage export --full` audit CSVs and receipts. |
+| `STORAGE_IMAGE_FORMAT` | `jpg` | `jpg`/`jpeg`/`png`. |
+| `STORAGE_IMAGE_QUALITY` | `90` | JPEG quality, 1–100. |
+| `STORAGE_DETECTIONS_POLICY` | `all` | `all` persists every detection; `events_only` only record-linked detections; `off` persists nothing. |
+| `STORAGE_DETECTION_IMAGE_MODE` | `first` | `first`, `best`, `interval` or `all` crops per track. |
+| `STORAGE_DETECTION_LAYOUT` | `class_first` | Only `class_first` is implemented (one plural class folder per vehicle type). |
+| `STORAGE_SAVE_DETECTION_CROPS` | `true` | `false` keeps detection rows but writes no crop. |
+| `STORAGE_SAVE_ANNOTATED_FRAMES` | `false` | Also store a box-annotated frame per stored crop. |
+| `STORAGE_CAPTURE_INTERVAL_S` | `2` | Minimum seconds between interval-mode crops; must be > 0. |
+| `STORAGE_MAX_IMAGES_PER_TRACK` | `100` | Upper bound for `all` mode; must be ≥ 1. |
+| `STORAGE_CSV_AUTO_EXPORT` | `false` | Regenerate the combined detection CSV every 60 s. |
+| `STORAGE_EXPORT_ON_SHUTDOWN` | `true` | Regenerate the combined detection CSV during a graceful stop. |
+| `STORAGE_MIN_FREE_GB` | `5` | Evidence writes fail below this free-space floor; `0` disables. |
+
+Detection evidence layout (one folder, flat plural class folders):
+
+```
+{STORAGE_EVIDENCE_ROOT}/detections/{plural-class}/{yyyy-mm-dd_HH-MM-SS}_{camera_id}_{track_id|untracked}_{evidence_id}.jpg
+{STORAGE_EVIDENCE_ROOT}/detections/detections.csv
+```
+
+`car` → `cars`, `truck` → `trucks`, `bus` → `buses`. Record-owned evidence
+keeps `{STORAGE_EVIDENCE_ROOT}/records/{record_id}/{role}/{evidence_id}.jpg`.
+Only detection-derived evidence gets a class folder.
+
+The detection persistence contract, capture modes, staged write protocol and
+CSV rules are documented in
+[`docs/modules/MODULE_03.md`](modules/MODULE_03.md).
+
+### Export and health commands
+
+```bash
+ingrav-storage export         # rebuild the combined data/events/detections/detections.csv
+ingrav-storage export --full  # plus evidence_index/model_runs/inbound_events audit CSVs
+ingrav-storage health         # JSON row counts + missing evidence files
+```
+
+`ingrav-storage` accepts `--db`, `--evidence-root` and `--export-root`
+overrides. `health` exits `1` when a stored evidence row points at a missing
+file.
 
 ---
 

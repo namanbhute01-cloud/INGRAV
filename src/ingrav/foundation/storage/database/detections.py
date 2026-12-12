@@ -33,6 +33,14 @@ class DetectionRow:
     captured_at: datetime | None = None
     model_run_id: str | None = None
     record_id: str | None = None
+    track_id: int | None = None
+    original_class_name: str | None = None
+    model_id: str | None = None
+    model_version: str | None = None
+    backend: str | None = None
+    evidence_id: str | None = None
+    evidence_path: str | None = None
+    evidence_status: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +88,18 @@ def _row(row: sqlite3.Row) -> DetectionRow:
         captured_at=_parse(row["captured_at"]),
         model_run_id=str(row["model_run_id"]) if row["model_run_id"] is not None else None,
         record_id=str(row["record_id"]) if row["record_id"] is not None else None,
+        track_id=int(row["track_id"]) if row["track_id"] is not None else None,
+        original_class_name=(
+            str(row["original_class_name"]) if row["original_class_name"] is not None else None
+        ),
+        model_id=str(row["model_id"]) if row["model_id"] is not None else None,
+        model_version=str(row["model_version"]) if row["model_version"] is not None else None,
+        backend=str(row["backend"]) if row["backend"] is not None else None,
+        evidence_id=str(row["evidence_id"]) if row["evidence_id"] is not None else None,
+        evidence_path=str(row["evidence_path"]) if row["evidence_path"] is not None else None,
+        evidence_status=(
+            str(row["evidence_status"]) if row["evidence_status"] is not None else None
+        ),
     )
 
 
@@ -100,12 +120,22 @@ class DetectionRepository:
         box: Box | None = None,
         model_run_id: str | None = None,
         record_id: str | None = None,
+        track_id: int | None = None,
+        original_class_name: str | None = None,
+        model_id: str | None = None,
+        model_version: str | None = None,
+        backend: str | None = None,
+        evidence_id: str | None = None,
+        evidence_path: str | None = None,
+        evidence_status: str | None = None,
     ) -> DetectionRow:
         """Insert one row and return the stored shape."""
         if not class_name.strip():
             raise ValueError("class_name must not be empty")
         if confidence is not None and not 0.0 <= confidence <= 1.0:
             raise ValueError("confidence must be in [0, 1]")
+        if track_id is not None and track_id < 0:
+            raise ValueError("track_id must be >= 0")
         when = captured_at or utc_now()
         require_aware(when, "DetectionRow.captured_at")
         with self.store._lock:
@@ -113,8 +143,10 @@ class DetectionRepository:
                 """
                 INSERT INTO detections (
                   camera_id, frame_id, captured_at, class_name, confidence,
-                  x1, y1, x2, y2, model_run_id, record_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  x1, y1, x2, y2, model_run_id, record_id, track_id,
+                  original_class_name, model_id, model_version, backend,
+                  evidence_id, evidence_path, evidence_status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     camera_id,
@@ -128,6 +160,14 @@ class DetectionRepository:
                     box.y1 if box else None,
                     model_run_id,
                     record_id,
+                    track_id,
+                    original_class_name,
+                    model_id,
+                    model_version,
+                    backend,
+                    evidence_id,
+                    evidence_path,
+                    evidence_status,
                 ),
             )
             new_id = cursor.lastrowid
@@ -157,6 +197,42 @@ class DetectionRepository:
                 (camera_id, limit),
             ).fetchall()
         return [_row(row) for row in rows]
+
+    def list_all(self, *, limit: int = 1_000_000, after_id: int = 0) -> list[DetectionRow]:
+        """Return detections oldest first, for CSV regeneration."""
+        with self.store._lock:
+            rows = self.store.connection.execute(
+                "SELECT * FROM detections WHERE id > ? ORDER BY id LIMIT ?",
+                (after_id, limit),
+            ).fetchall()
+        return [_row(row) for row in rows]
+
+    def get(self, detection_id: int) -> DetectionRow | None:
+        """Return one detection row or ``None``."""
+        with self.store._lock:
+            row = self.store.connection.execute(
+                "SELECT * FROM detections WHERE id = ?", (detection_id,)
+            ).fetchone()
+        return _row(row) if row else None
+
+    def set_evidence(
+        self,
+        detection_id: int,
+        *,
+        evidence_id: str,
+        evidence_path: str | None,
+        evidence_status: str,
+    ) -> None:
+        """Attach the outcome of one evidence write to a detection row."""
+        with self.store._lock:
+            self.store.connection.execute(
+                """
+                UPDATE detections
+                SET evidence_id = ?, evidence_path = ?, evidence_status = ?
+                WHERE id = ?
+                """,
+                (evidence_id, evidence_path, evidence_status, detection_id),
+            )
 
     def attach(self, detection_ids: Sequence[int], record_id: str) -> int:
         """Link unassigned detections to a record in one transaction."""
@@ -268,6 +344,29 @@ class ModelRunRepository:
                 "UPDATE model_runs SET ended_at = COALESCE(ended_at, ?) WHERE model_run_id = ?",
                 (_iso(utc_now()), model_run_id),
             )
+
+    def list_all(self, *, limit: int = 100_000) -> list[ModelRun]:
+        """Return every model run oldest first, for CSV regeneration."""
+        with self.store._lock:
+            rows = self.store.connection.execute(
+                "SELECT * FROM model_runs ORDER BY started_at, model_run_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [
+            ModelRun(
+                model_run_id=str(row["model_run_id"]),
+                model_id=str(row["model_id"]),
+                backend=str(row["backend"]),
+                version=str(row["version"]) if row["version"] is not None else None,
+                sha256=str(row["sha256"]) if row["sha256"] is not None else None,
+                device=str(row["device"]) if row["device"] is not None else None,
+                imgsz=int(row["imgsz"]) if row["imgsz"] is not None else None,
+                started_at=_parse(row["started_at"]),
+                ended_at=_parse(row["ended_at"]),
+                config=__import__("json").loads(str(row["config_json"] or "{}")),
+            )
+            for row in rows
+        ]
 
     def get(self, model_run_id: str) -> ModelRun | None:
         """Return one run or ``None``."""

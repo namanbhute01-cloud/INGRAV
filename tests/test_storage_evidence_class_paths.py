@@ -2,18 +2,45 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
 
+from ingrav.contracts.taxonomy import detection_folder_name
 from ingrav.foundation.storage.database.records import RecordStore
 from ingrav.foundation.storage.evidence import EvidenceRepository, EvidenceWriter, PathManager
 
+WHEN = datetime(2026, 6, 1, 12, 30, 45, tzinfo=timezone.utc)
 
-def test_build_without_class_keeps_the_template_path(tmp_path: Path) -> None:
+
+def test_detection_folder_names_are_plural_for_known_classes() -> None:
+    assert detection_folder_name("car") == "cars"
+    assert detection_folder_name("truck") == "trucks"
+    assert detection_folder_name("lorry") == "trucks"
+    assert detection_folder_name("bus") == "buses"
+    assert detection_folder_name("../../etc") == "unknown"
+
+
+def test_detection_path_is_flat_inside_one_plural_class_folder(tmp_path: Path) -> None:
+    manager = PathManager(tmp_path / "root")
+    destination = manager.build_detection(
+        class_name="car",
+        camera_id="CAM_01",
+        name="EV-abc123",
+        track_id=4,
+        captured_at=WHEN,
+    )
+    assert destination.relative == (
+        "detections/cars/2026-06-01_12-30-45_CAM_01_track_0004_EV-abc123.jpg"
+    )
+    assert destination.absolute.parent == (tmp_path / "root" / "detections" / "cars")
+
+
+def test_build_without_class_keeps_the_record_template(tmp_path: Path) -> None:
     manager = PathManager(tmp_path / "root")
     destination = manager.build(record_id="INV-1", role="gate_front", name="frame")
-    assert destination.relative.endswith("INV-1/gate_front/frame.jpg")
+    assert destination.relative == "records/INV-1/gate_front/frame.jpg"
 
 
 def test_build_with_class_inserts_a_class_directory(tmp_path: Path) -> None:

@@ -92,7 +92,7 @@ def _engine(
                 type="file",
                 url=str(source or tmp_path / "missing.mp4"),
                 loop=True,
-                pace="max",
+                pace="realtime",
             ),
             detector=DetectorConfig(backend=detector_backend, classes=["truck"]),
             default_roi=ROIConfig(x=0.10, y=0.10, w=0.80, h=0.80, pad_pct=0.10),

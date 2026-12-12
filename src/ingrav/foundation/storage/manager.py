@@ -24,6 +24,8 @@ class StorageManager:
         evidence_root: str | Path | None = None,
         migrate: bool = True,
         jpeg_quality: int = 90,
+        image_format: str = "jpg",
+        min_free_gb: float = 0.0,
     ) -> None:
         path = Path(database_path).expanduser()
         self.records = RecordStore(path, migrate=migrate)
@@ -37,6 +39,8 @@ class StorageManager:
             self.evidence,
             self.paths,
             jpeg_quality=jpeg_quality,
+            image_format=image_format,
+            min_free_gb=min_free_gb,
         )
 
     def close(self) -> None:

@@ -1,264 +1,318 @@
-# OpenCode Build Instructions — V0.1 ROI-Based Vehicle Detection
+# AGENTS.md — INGRAV working instructions
 
-> **Read first, in this order:** `docs/ARCHITECTURE_V0.1.md` → `docs/VALIDATION.md` → this file.
-> The architecture is the source of truth for design. `VALIDATION.md` defines what "done" means.
-> If anything conflicts or is unclear: **stop and ask**; do not guess.
-> Tip: copy this file to the repo root as `AGENTS.md` so OpenCode loads it automatically.
-
----
-
-## 0. Mission
-
-Build a working **V0.1** system:
-
-> One CCTV feed (RTSP / video file / webcam) → the operator draws a movable box (ROI) on the live view in a browser → YOLO26n runs **only on that box plus padding** → trucks entering the box are tracked and logged **once** per pass, with timestamps and image evidence → (late stage) number plate detected and read when in the box.
-
-Success is defined by the gates in `VALIDATION.md` §9, not by "it runs".
-
-**Not in V0.1** (do not build, do not scaffold): weighbridge, purchase orders, multi-camera identity, cargo/tarpaulin checks, hardware tiers/governor, TensorRT/OpenVINO export, authentication, polygons, MQTT.
+> **Read first, in this order:** `docs/architecture/INGRAV_PLATFORM_ARCHITECTURE.md`
+> → `docs/modules/MODULE_03.md` (storage) → `docs/CONFIG.md` →
+> `docs/REPO_MAP.md` → this file.
+>
+> The architecture document is the design source of truth. If code, tests or
+> instructions disagree, **stop and report the conflict**; do not guess.
 
 ---
 
-## 1. Working Rules
+## 0. Mission and current scope
 
-1. **Stage-gated.** Work S0 → S6 in order (§4). Do not start a stage until the previous stage's exit criteria pass. At the end of each stage: run all tests, update `CHANGELOG.md`, and report (a) what works, (b) what is stubbed, (c) any deviation from the architecture and why.
-2. **Pure logic stays pure.** `core/geometry.py`, `events/trigger.py`, `events/state_machine.py`, `recognition/plate_voting.py` have **no I/O, no clocks, no threads, no model imports**. They take values in and return values out.
-3. **Interfaces first.** Define `Detector`, `FrameSource`, `OcrEngine`, `Clock` as ABCs before implementations. Provide `FakeDetector` (scripted detections) and `VideoClock` so the whole pipeline is testable without weights or a camera.
-4. **Tests ship with code.** No module is done without unit tests. Coverage ≥ 90 % on the pure modules above.
-5. **Normalised ROI everywhere.** Never store or pass ROI in pixels except inside `roi_processor` for the current frame.
-6. **Time comes from the injected `Clock`.** Never call `datetime.now()` / `time.time()` inside the FSM, trigger, or event manager.
-7. **No hard-coded paths, URLs, credentials, thresholds.** Everything in `config/*.yaml` or environment variables. `.env.example` only; never commit secrets.
-8. **Fail soft.** Camera drop, disk error, missing model, or OCR failure must not crash the process (see architecture §14).
-9. **Type hints, docstrings, structured JSON logging.** `ruff` and `mypy` must pass. No `print`.
-10. **Small commits** with conventional messages (`feat:`, `fix:`, `test:`, `docs:`, `chore:`).
-11. **Pin dependencies** (`ultralytics` especially) in `pyproject.toml`; record versions in `docs/BENCHMARKS.md`.
-12. **Ask for what you don't have** (camera URL, sample clips, plate samples). Never invent data or claim a measurement you did not run.
-13. **Never commit** weights, videos, datasets, evidence images, the SQLite DB, or credentials. Add them to `.gitignore` on day one.
+INGRAV builds a per-truck digital record from existing CCTV: vehicle
+observation, number-plate evidence, cargo observation, weighbridge data and
+purchase-order context. AI produces **observations with confidence and
+evidence**; deterministic rules and a human operator decide.
+
+Implemented today:
+
+- one importable `ingrav` package with `contracts`, `runtime`, `foundation`,
+  `capabilities`, `usecases` and `apps` layers;
+- Module 01 sources: RTSP/file/webcam/image directory/URL/push, reconnect,
+  latest-frame reader, health counters;
+- Module 02 detection: registry-driven YOLO/Mirage/fake backends, padded-ROI
+  crop, coordinate mapping, evaluation and a standalone CLI;
+- tracking (IoU), live preview/ROI editor and a bounded live detection worker;
+- Module 03 storage: SQLite records/evidence/detections/model runs, staged
+  evidence writes, one detection folder with plural class subfolders, the
+  combined `detections.csv`, model-run provenance, detection capture modes and
+  atomic CSV exports;
+- inbound-goods use case (`inbound_visit`, `INV-{year}-{seq:05d}`), records,
+  verification checklist, receipts and `ingrav-inbound` CLI;
+- ANPR capability, disabled by default and unmeasured on owner footage.
+
+Not implemented yet: zone-event-driven record creation, live detection →
+inbound record linking, retention/purge jobs, backup/restore API, outbox
+delivery, operator record UI, polygon ROIs, multi-camera identity. Do not
+claim these exist.
 
 ---
 
-## 2. Tech Stack (fixed)
+## 1. Hard architecture rules
 
-| Area | Choice |
+```
+ingrav.apps          L4
+ingrav.usecases      L3
+ingrav.capabilities  L2
+ingrav.foundation    L1
+ingrav.runtime       L0 services
+ingrav.contracts     L0 pure values/interfaces
+```
+
+1. Imports point **downward only**.
+2. `foundation.video_source`, `foundation.detection` and `foundation.storage`
+   are **siblings**: they must not import each other. Compose them in
+   `apps`/`usecases`.
+3. `capabilities.tracking`, `capabilities.zone_events`,
+   `capabilities.anpr` and `capabilities.cargo_inspection` are siblings for the
+   same reason.
+4. `contracts` imports only the standard library and NumPy. It must not import
+   `cv2`, FastAPI, pydantic, YAML, model runtimes or any `ingrav` layer above
+   it.
+5. Heavy libraries stay in adapters:
+   - OpenCV in `foundation/detection/backends/`, `foundation/video_source/`
+     and the single storage codec `foundation/storage/codec.py` (lazy import);
+   - Ultralytics/Mirage/OCR engines in their backend modules behind lazy
+     imports.
+6. The rules are enforced by `.importlinter` and
+   `tests/architecture/test_import_boundaries.py`; keep `lint-imports` green.
+7. Old top-level packages (`industrial_vision`, `detection_core`, `anpr_core`,
+   `ingrav_contracts`) are **deprecation shims**. Do not add behaviour there;
+   use canonical `ingrav.*` paths in new code.
+
+---
+
+## 2. Where changes belong
+
+| Change | Location |
 |---|---|
-| Language | Python 3.10–3.12 |
-| Video | `opencv-python-headless` (FFmpeg backend) |
-| Detection + tracking | `ultralytics` (pinned) with **YOLO26n** (`yolo26n.pt`), ByteTrack via explicit YAML |
-| Web | FastAPI + Uvicorn; static single-page UI (vanilla JS + `<canvas>`, no build step) |
-| DB | `sqlite3` stdlib, WAL, single writer thread |
-| Config | YAML + `pydantic` v2, `${ENV}` substitution |
-| Numerics | `numpy` |
-| Plate OCR (S5, optional extra) | PaddleOCR PP-OCRv5 or a lightweight ONNX plate recogniser — choose by benchmark, behind `OcrEngine` |
-| Tests | `pytest`, `pytest-asyncio`, `hypothesis` |
-| Quality | `ruff`, `mypy`, pre-commit |
-| Metrics | `psutil` for CPU/RAM |
-
-Install extras: `pip install -e ".[dev]"`, plate stage `pip install -e ".[plate]"`.
-`yolo26n.pt` is downloaded by Ultralytics on first use (needs internet once); for offline machines place it in `models/` and reference it by path.
-
-> Ultralytics is AGPL-3.0. Keep it **only** inside `detection/vehicle_detector.py` behind `Detector`. Write the licence note in `docs/DECISIONS.md` (decision pending with the owner).
+| Frame source / reconnect / reader | `foundation/video_source/` |
+| Detection backend / crop / class map | `foundation/detection/` |
+| SQLite schema/repositories | `foundation/storage/database/` |
+| Evidence paths/writer/checksum/sweep | `foundation/storage/evidence/` |
+| CSV/JSONL/JSON/dataset export | `foundation/storage/exporters/` |
+| Tracking / zone events / ANPR / cargo | `capabilities/<name>/` |
+| Inbound record document/rules | `usecases/inbound_goods/` |
+| Web/API/engine/live worker/CLI wiring | `apps/` |
+| Configuration parsing/validation | `runtime/` |
+| Pure shared values/contracts | `contracts/` |
 
 ---
 
-## 3. Key Algorithms (implement exactly)
+## 3. Module 03 storage contract (do not regress)
 
-### 3.1 Crop and `imgsz`
-```python
-def padded_crop(zone: PRect, frame_w: int, frame_h: int, pad_pct: float) -> PRect:
-    padx, pady = pad_pct * zone.w, pad_pct * zone.h
-    c = PRect(zone.x0 - padx, zone.y0 - pady, zone.x1 + padx, zone.y1 + pady)
-    c = clamp_to_frame(c, frame_w, frame_h)
-    return snap_even(c)
+SQLite is the source of truth. CSV, JSONL, receipts and manifests are
+generated artefacts.
 
-def choose_imgsz(crop: PRect, imgsz_min=320, imgsz_max=960) -> int:
-    side = max(crop.w, crop.h)
-    return int(min(max(ceil_to_multiple(side, 32), imgsz_min), imgsz_max))
-```
-**Why it matters:** feeding a small crop at a large `imgsz` wastes the whole point of the ROI. `imgsz` must follow the crop and be recomputed on every ROI change.
+### 3.1 Detection evidence
 
-### 3.2 Overlap metrics (full-frame pixel boxes)
-```python
-inter    = area(B ∩ Z)
-box_in   = inter / area(B)       # 0 if area(B)==0
-zone_cov = inter / area(Z)
-inside   = box_in >= enter_box_overlap or zone_cov >= enter_zone_cover
-outside  = box_in <= exit_box_overlap and zone_cov <= exit_zone_cover
-```
-Defaults: enter 0.10 / 0.25, exit 0.02 / 0.02. Distinct enter/exit thresholds = hysteresis.
-
-### 3.3 Detector call
-```python
-results = model.track(
-    crop, persist=True, tracker=cfg.tracker_cfg,       # ALWAYS explicit
-    imgsz=imgsz, conf=cfg.conf, classes=class_ids,     # ids resolved from model.names by NAME
-    verbose=False)
-# boxes are in crop coordinates → add (crop.x0, crop.y0) to get full-frame coordinates
-```
-- One model instance per camera (tracker state lives in the predictor).
-- `reset_tracker()` must truly clear state (re-create tracker/predictor). Called on ROI change, reconnect, manual reset. Write a test proving IDs restart after reset (using `FakeDetector`, or a real-model smoke test marked `slow`).
-- Copy Ultralytics `bytetrack.yaml` → `config/bytetrack_v01.yaml`; set `track_buffer ≈ lost_timeout_s × sample_fps` (sampled frames, not camera frames).
-
-### 3.4 FSM (per track)
-States: `OUTSIDE → ENTERING → DETECTED → CAPTURED → EXITED`.
-- ENTERING on first `inside`.
-- DETECTED when ≥ `confirm_hits` of the last `confirm_window` sampled frames are `inside` and conf ≥ `conf_confirm`; create the event; request `first.jpg`.
-- Unconfirmed within `confirm_timeout_s` → discard (count `rejected_candidates`, no event).
-- EXITED after `exit_frames` consecutive `outside` frames, or track absent > `lost_timeout_s`, or forced close (`roi_changed`, `source_disconnected`, `shutdown`).
-- Signature: `update(obs: TrackObs, ts: datetime) -> list[FsmAction]`.
-
-### 3.5 Event manager
-- One event per track id.
-- **Merge window** (`merge_window_s`, default 3): a new confirmed track whose first box has IoU ≥ 0.3 with the last box of an event that closed within the window **re-opens that event** instead of creating a new one.
-- Best frame: `score = conf × clamp(box_in/0.6, 0, 1) × clamp(laplacian_var/lap_ref, 0, 1)`; keep only the single best full-resolution frame in memory.
-- Evidence from the **full frame** (annotated `first.jpg`, `best.jpg`; clean `crop.jpg` = bbox + 10 % margin).
-
-### 3.6 Capture thread
-- `grab()` in a tight loop; `retrieve()` only when the sampler asks.
-- Latest-frame slot, drop-oldest, lock-protected; **no unbounded queues anywhere**.
-- RTSP: set `OPENCV_FFMPEG_CAPTURE_OPTIONS="rtsp_transport;tcp"` before opening (configurable).
-- Reconnect back-off 1, 2, 4, 8, 16, 30 s; stall watchdog (`stall_timeout_s`, default 5).
-- File sources: `loop`, `pace: realtime|max`. With `pace: max` use `VideoClock` (frame-index time).
-
-### 3.7 Motion gate
-Downscale crop (≤160 px wide) → gray → blur → absdiff vs previous; motion if changed-pixel fraction > `min_area_pct`. **Only gate when there are no active tracks.** Force an inference every `keepalive_s`.
-
-### 3.8 ROI hot-apply
-`PUT /roi` → validate → store new version → engine swaps config atomically at the next frame boundary → reset tracker → close open events with `roi_changed` → recompute crop/`imgsz`. Never mutate ROI in place while the inference loop reads it (swap an immutable object).
-
----
-
-## 4. Stages, Tasks and Exit Criteria
-
-Structure follows architecture §3. Create the repo as specified there.
-
-### S0 — Scaffold, config, pure core
-**Tasks**
-1. Repo skeleton, `pyproject.toml`, `ruff`/`mypy`/pre-commit, `.gitignore`, `.env.example`, `CHANGELOG.md`, `docs/` (copy the three documents in), `docs/DECISIONS.md` (start with AGPL note).
-2. `core/types.py`, `core/clock.py` (`WallClock`, `VideoClock`).
-3. `core/geometry.py` with everything in §3.1–3.2 plus normalised↔pixel conversion.
-4. `roi/roi_config.py` (pydantic models + validation: `0 ≤ x < 1`, `x+w ≤ 1`, `w,h ≥ 0.05`, etc.).
-5. Config loader for `app.yaml`, `cameras.yaml` with `${ENV}` substitution and clear error messages.
-6. Unit tests **T-01, T-02** (see `VALIDATION.md` §8.1).
-
-**Exit (G0, part 1):** tests green; `python -m industrial_vision.main --check-config` validates config and exits cleanly.
-
-### S1 — Camera viewer
-**Tasks**
-1. `FrameSource` ABC; `camera/stream.py` (RTSP/file/webcam), `camera/frame_reader.py` per §3.6.
-2. Web app skeleton: `/api/cameras`, `/stream/{cam}.mjpg`, `/api/frame/{cam}.jpg`, `/api/health`; static page showing the live feed and connection state.
-3. `tools/make_synthetic_clip.py` (moving rectangles on a plain background; deterministic) for CI.
-4. Tests: reconnect logic with a fake source that fails on schedule (**T-10**), reader lag under slow consumer (**T-11**).
-
-**Exit (G0):** live preview works from file, webcam and (if available) RTSP; killing/restoring the source recovers within 30 s; frame age at use stays ≤ one sample period under artificial slowdown.
-
-### S2 — ROI editor
-**Tasks**
-1. `roi/roi_store.py`: versioned persistence in SQLite (`roi_configs` table per architecture §10), `get_active`, `save_new_version`, `reset_to_default`.
-2. API: `GET/PUT /api/cameras/{cam}/roi`, `POST /roi/reset`, `POST /arm`, `/disarm`.
-3. UI canvas editor: draw, drag-to-move, 8 resize handles, clamp to frame, numeric inputs, padding slider, thresholds, Save / Reset / Arm. Convert canvas ↔ normalised coordinates from the **displayed image size** so resizing the window never moves the zone.
-4. Server overlay hidden while editing; padded-crop outline visible after save.
-5. Tests **T-18** (restart persistence), **T-19** (50 concurrent PUTs, no deadlock).
-
-**Exit (G1):** ROI can be placed anywhere from the live view, persists across restarts, is stored normalised, and the change takes effect without restarting the process. Verify at three browser window sizes.
-
-### S3 — Detector on the ROI crop
-**Tasks**
-1. `Detector` ABC, `FakeDetector`, `VehicleDetector` (Ultralytics) per §3.3. Class set by name from config. Device `auto`.
-2. `roi/roi_processor.py`: crop, `imgsz`, box mapping back to full frame.
-3. `detection/motion_gate.py`.
-4. Inference loop (sampler → crop → gate → detector) publishing `LiveState`; preview shows boxes, class, conf, crop outline, current `imgsz`, p50/p95 inference ms.
-5. `tools/bench.py`: crop-vs-full-frame comparison (**T-12**) and sustained run (**T-13**); write results to `docs/BENCHMARKS.md` (hardware, versions, numbers).
-6. Component test on D1/D2 clips when provided (**T-03/T-04**) — if clips are not yet available, **ask the owner** and proceed with synthetic tests only.
-
-**Exit (G2):** live boxes appear only for vehicles inside the padded crop; nothing is inferred outside it (assert via test that the detector only ever receives the crop-sized array); bench numbers recorded; if real clips exist, recall gate in `VALIDATION.md` §9 is evaluated and reported honestly (including failure).
-
-### S4 — Trigger, tracking, events, storage
-**Tasks**
-1. `events/trigger.py`, `events/state_machine.py` (pure) with tests **T-05, T-06**.
-2. `detection/tracker.py` lifecycle (reset policy), `events/event_manager.py` (dedup, merge window, best frame), `events/evidence.py`.
-3. `storage/database.py` schema from architecture §10, writer thread, queries; model/imgsz/tracker saved per event.
-4. API: `/api/events`, `/api/events/{id}`, `/evidence/{path}` (path-traversal safe), SSE `/api/stream/events`.
-5. UI: event table with thumbnails, evidence viewer, health strip.
-6. Tests: **T-07** (ROI edit mid-pass), **T-08** (ID switch/occlusion with scripted `FakeDetector`), **T-09** (motion gate never suppresses a true entry), **T-16** (disk-full/permission failure), **T-20** (traversal, no credentials in logs).
-7. `tools/validate.py`: replays clips with `pace: max` + `VideoClock`, compares to ground truth JSON (`VALIDATION.md` §7), prints metrics (§8.3).
-
-**Exit (G3):** metrics in `VALIDATION.md` §9 G3 met on the provided clips (or, if clips are not yet provided, on synthetic/scripted scenarios with an explicit note that real-footage validation is pending). One event per truck pass; duplicates controlled; evidence complete.
-
-### S5 — Plate stage (behind `plate.enabled`, default off)
-**Tasks**
-1. `OcrEngine` ABC; plate detector (one-class YOLO) + OCR implementation; run **only on the ROI crop while ≥1 vehicle track is active**; associate plate → track by containment; minimum plate width gate (`plate_min_width_px`, count `plate_too_small`).
-2. `recognition/plate_voting.py` (pure): normaliser (uppercase, strip, positional confusable fixes, India regex, state codes), character-position weighted vote over ≥ K frames; property-based tests (**T-17**).
-3. `plates` table, plate crop evidence, show plate in UI.
-4. Benchmark ≥ 2 candidate plate/OCR combinations on D5 clips, record accuracy + latency + licence in `docs/DECISIONS.md`; select one.
-
-**Exit (G4):** plate numbers appear on events when legible; OCR failure never drops the vehicle event; accuracy reported per `VALIDATION.md` §9 G4, including the `plate_too_small` rate.
-
-### S6 — Validation, soak, release
-**Tasks**
-1. Run T-12, T-13, T-21 (idle vs active CPU), **T-22 two-hour soak** (RAM/thread trend flat).
-2. `README.md`: install, run, configure camera, draw ROI, read events, known limitations, troubleshooting. Quick-start must work on a clean machine in < 30 min.
-3. Final report `docs/V0.1_REPORT.md`: gates passed/failed, measured numbers, open risks, recommended V0.2 scope (fine-tuning if G2 failed).
-4. Tag `v0.1.0`.
-
-**Exit (G5):** all gates reported with evidence.
-
----
-
-## 5. Must Not Do
-
-- Do **not** run any model on the full frame (except inside `tools/bench.py` for the explicit comparison).
-- Do **not** feed a small crop at a large `imgsz`.
-- Do **not** rely on the Ultralytics default tracker; always pass the YAML.
-- Do **not** use pixel ROI coordinates for storage or API.
-- Do **not** use wall-clock time inside pure logic.
-- Do **not** write to SQLite or disk from the inference thread.
-- Do **not** create unbounded queues/lists (frames, detections, events in memory).
-- Do **not** log or draw camera credentials; mask URLs.
-- Do **not** claim speed-ups, accuracy or "works at night" without a measurement from `bench.py`/`validate.py`.
-- Do **not** add V0.2+ features (weighbridge, PO, multi-camera, polygons, tiers, auth).
-- Do **not** hard-code the COCO class id for truck; resolve by name.
-- Do **not** modify the architecture silently; propose changes with reasons and wait for approval.
-
----
-
-## 6. Definition of Done (every task)
-
-- [ ] Implemented against the interfaces in the architecture; typed and documented.
-- [ ] Unit tests added and passing; pure modules ≥ 90 % coverage.
-- [ ] `ruff` + `mypy` clean; dependencies pinned.
-- [ ] Config options documented in `docs/CONFIG.md`.
-- [ ] Failure paths handled and tested (fail soft).
-- [ ] Logs/metrics added where relevant.
-- [ ] `CHANGELOG.md` updated; deviations recorded in `docs/DECISIONS.md`.
-
----
-
-## 7. First Actions (start here)
-
-1. Create the repository skeleton exactly as in architecture §3, add the three documents under `docs/`.
-2. Implement **S0** fully (geometry first, with tests).
-3. Run the test suite and `--check-config`; paste the output into your S0 report.
-4. Then **stop and ask the owner** for:
-   - the ROI editor choice (web canvas recommended; OpenCV window is the accepted fallback),
-   - a sample RTSP URL or at least 3–5 short clips from the real camera angle (day, night, a truck stopping in the zone, two trucks close together),
-   - camera facts: resolution, codec, mounting height, distance to the plate position, direction of travel,
-   - the target machine's CPU/GPU/RAM,
-   - which vehicle classes should be logged (truck only vs truck + bus/tanker),
-   - whether this is internal evaluation only or intended for sale (licence decision).
-5. Wait for confirmation before starting S1 if any answer changes the plan; otherwise proceed.
-
----
-
-## 8. Reporting Template (end of each stage)
+Only detection-derived evidence gets a class directory, and every detection
+lives directly inside one folder:
 
 ```
-STAGE: S<n>
+{STORAGE_EVIDENCE_ROOT}/detections/{plural-class}/{yyyy-mm-dd_HH-MM-SS}_{camera}_{track|untracked}_{evidence_id}.{ext}
+```
+
+- The database keeps the canonical singular class via
+  `contracts/taxonomy.class_directory_name` (`lorry` → `truck`, `motorbike` →
+  `motorcycle`); the folder uses the plural operator name via
+  `contracts/taxonomy.detection_folder_name` (`car` → `cars`, `truck` →
+  `trucks`, `bus` → `buses`); missing/unsafe labels become `unknown`.
+- Keep class folders flat. Do not add year/month/day/camera/track directory
+  nesting under `detections/`; the filename carries timestamp, camera, track
+  and evidence id so entries stay unique and sortable.
+- Preserve the model's original label separately in
+  `detections.original_class_name`; never rewrite model output.
+- Track ids come from the tracker. A detection without an id is labelled
+  `untracked`; never invent an id.
+- Record-owned evidence keeps
+  `{STORAGE_EVIDENCE_ROOT}/records/{record_id}/{role}/{evidence_id}.{ext}`.
+  Do not route records through the detection layout.
+- Never write new detection files to `data/detectedstuff/`. The legacy
+  `apps/evidence.py` class exists only for compatibility.
+
+### 3.2 Persistence policy
+
+`STORAGE_DETECTIONS_POLICY`:
+
+| Value | Meaning |
+|---|---|
+| `all` | persist every accepted detection and its evidence (default) |
+| `events_only` | persist only detections already linked to a `record_id` |
+| `off` | persist no detection rows and no detection images |
+
+Detection is an observation, not an inbound record. **Never create a fake
+`inbound_visit` just because a vehicle was detected.**
+
+### 3.3 Capture policy
+
+`STORAGE_DETECTION_IMAGE_MODE`: `first` (default), `best`, `interval`, `all`.
+`all` is bounded by `STORAGE_MAX_IMAGES_PER_TRACK`; `interval` by
+`STORAGE_CAPTURE_INTERVAL_S`; `best` keeps one highest
+`confidence × sharpness` crop per track. `STORAGE_SAVE_DETECTION_CROPS=false`
+keeps rows but no crops.
+
+### 3.4 Threading and bounded work
+
+- The inference callback must do only: clamp/copy the crop, snapshot metadata,
+  enqueue on a **bounded** queue. It must never encode an image, touch SQLite
+  or wait on disk.
+- One storage worker owns DB writes and evidence encoding.
+- No unbounded queues, lists or per-track maps. Queue overflow is counted and
+  logged, never raised into detection.
+- A storage failure is fail-soft: log, count, mark evidence `failed`, keep the
+  camera/preview alive. Never report a failed write as `stored`.
+
+### 3.5 Staged evidence write
+
+Keep the existing protocol exactly:
+
+1. insert `evidence_files` as `pending` with the intended relative path;
+2. encode the image;
+3. check the free-space floor;
+4. write `<name>.partial`;
+5. `flush` + `fsync`;
+6. `os.replace` to the final name (best-effort directory fsync);
+7. mark `stored` with SHA-256, size, width, height.
+
+Any failure removes the partial file and marks the row `failed` with a bounded
+error. A detection row records `evidence_status` and `evidence_path`, so a
+missing image is explicit.
+
+### 3.6 Migrations and compatibility
+
+- Add numbered, namespaced migrations; never rewrite or renumber an applied
+  one.
+- New columns must be additive and nullable so old databases upgrade in place
+  and old rows remain readable.
+- Do not delete/move old evidence, databases or legacy folders automatically.
+- One `RecordStore` writer per database path; WAL and `BEGIN IMMEDIATE` rules
+  stay as implemented.
+
+### 3.7 CSV exports
+
+The operator-facing dataset is one combined
+`{STORAGE_EVIDENCE_ROOT}/detections/detections.csv`, written beside the class
+folders. It carries detection details, model provenance, evidence
+path/status/existence and the record link. Optional audit datasets
+(`evidence_index.csv`, `inbound_events.csv`, `model_runs.csv`) are produced
+only by `ingrav-storage export --full` under `STORAGE_EXPORT_ROOT`.
+
+- Always regenerate from SQLite with an atomic replace; never append from the
+  video loop.
+- UTF-8, RFC-4180 quoting, formula-injection guard (`= + - @`), empty cells for
+  unknown values, ISO-8601 timestamps.
+- Evidence paths are relative to the evidence root. Emit a path only for a
+  `stored` row and mark `evidence_file_exists` honestly; missing files are
+  counted, not faked.
+- Running an export twice must produce identical bytes.
+- Use `ingrav-storage export` / `health` rather than ad-hoc CSV writers.
+
+---
+
+## 4. Configuration rules
+
+- Every storage option is `STORAGE_*` and validated once in
+  `runtime/storage_config.py`; invalid values name the variable and never echo
+  its value.
+- Document new keys in `.env.example`, `docs/CONFIG.md` and
+  `docs/modules/MODULE_03.md` in the same change.
+- Defaults must be safe: no secrets, no hard-coded camera URLs, no writes
+  outside the configured evidence/export roots.
+- `.env` is gitignored. `.env.example` contains placeholders only.
+- Paths are relative to the process working directory unless absolute.
+
+---
+
+## 5. Data honesty rules
+
+- Never fabricate a plate, vehicle type, weight, material, cover status,
+  evidence path, track id or timestamp.
+- A detector class is an observation. It never verifies identity, cargo or
+  weight; only an explicit operator/rule action does.
+- Unknown values stay empty/`PENDING`/`UNKNOWN`.
+- Never log plate text at INFO; mask source credentials in URLs and errors.
+- Never claim accuracy or speed without a measurement from the benchmark /
+  validation tools and a note of the dataset.
+
+---
+
+## 6. Tests and quality gates
+
+Every behaviour change ships with tests. Definition of done:
+
+- [ ] unit tests for pure logic and edge cases;
+- [ ] integration/component tests for DB, evidence, CSV and engine wiring;
+- [ ] failure-path tests (queue full, disk/permission error, missing file);
+- [ ] `pytest`, `ruff check`, `ruff format --check`, `mypy src` and
+      `lint-imports` all green;
+- [ ] docs and `CHANGELOG.md` updated;
+- [ ] no weights, videos, evidence, databases or `.env` staged.
+
+```bash
+.venv/bin/python -m pytest -q
+.venv/bin/ruff check src tests tools
+.venv/bin/ruff format --check src tests tools
+.venv/bin/mypy src
+.venv/bin/lint-imports
+python tools/verify_models.py
+```
+
+Real backends are opt-in with `INGRAV_RUN_REAL_BACKENDS=1`. Do not weaken or
+skip a test to get green; fix the code or explain the limitation.
+
+Current known baseline: storage tests cover staged writes, flat plural class
+paths, v1 → v2 migration, every capture mode, crop clamping, failed writes, CSV
+idempotency/quoting/formula guarding, the storage CLI, and a synthetic-video +
+fake-backend engine run that produces `cars`/`trucks` folders, rows and the
+combined CSV.
+
+---
+
+## 7. Working rules
+
+1. **Stage the work.** Inspect first, then implement, then test, then document.
+   Report what works, what is stubbed and any deviation.
+2. **Fail soft.** Camera drop, disk error, missing model, OCR failure or a
+   full queue must not crash the process.
+3. **No hard-coded paths, URLs, credentials or thresholds.** Configuration
+   belongs in YAML/`.env`; secrets never in the repo.
+4. **No unbounded memory.** Use bounded queues, capped maps and drop-oldest
+   latest-frame slots.
+5. **Do not write to SQLite or disk from the inference thread.**
+6. **Do not delete user data.** No automatic purge of evidence/DB/legacy
+   folders; retention is an explicit, documented job.
+7. **Ask when blocked.** Camera credentials, owner footage, plate labels,
+   licence decisions and retention policy are owner inputs — never invent
+   them.
+8. **Do not commit or push automatically.** The owner reviews changes first.
+   Never force-push or rewrite published history.
+9. **Keep commits small** with conventional messages (`feat:`, `fix:`,
+   `test:`, `docs:`, `chore:`).
+10. **Update the architecture doc** when crossing a module boundary or
+    changing a documented contract.
+
+---
+
+## 8. Current limitations and open decisions
+
+Limitations:
+
+- zone events do not yet create/link inbound records; the default `all` policy
+  saves detections anyway, while `events_only` waits for that integration;
+- retention/purge, backup/restore, outbox and operator record UI are open;
+- the IoU tracker has no motion model and track state is capped, not a full
+  lifecycle;
+- ANPR accuracy is unmeasured; `config/anpr.yaml` stays `enabled: false`;
+- one camera in the shipped config; rectangular ROI only.
+
+Open owner decisions: camera roles/count, OpenCV vs PyAV, default
+detector/licence, evidence retention, SQLite → Postgres trigger, inbound
+format/year reset.
+
+---
+
+## 9. Reporting template
+
+```
+TASK:        <one line>
 Done:        <bullets>
 Stubbed:     <bullets>
-Tests:       <N passed / N failed>, coverage on pure modules: <%>
-Gate metrics:<measured numbers, dataset name — or "pending real footage">
+Tests:       <N passed / N failed / N skipped; lint/mypy/import-linter>
+Validation:  <commands run + observed result, or "pending owner footage">
 Deviations:  <none | description + reason>
-Risks/Blockers: <list>
-Questions:   <list>
-Next:        S<n+1> tasks
+Risks:       <list>
+Next:        <one line>
 ```

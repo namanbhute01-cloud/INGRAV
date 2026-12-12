@@ -5,6 +5,68 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added — live detection storage (2026-12-12)
+- Live accepted detections now persist through Module 03 instead of the
+  legacy `data/detectedstuff/` writer: detection rows, model-run provenance
+  and images in one clean folder,
+  `data/events/detections/{plural-class}/{yyyy-mm-dd_HH-MM-SS}_{camera}_{track|untracked}_{evidence_id}.jpg`.
+- Detection evidence is flat inside plural class folders (`cars`, `trucks`,
+  `buses`); the database keeps the canonical singular class (`lorry` →
+  `truck`, `motorbike` → `motorcycle`). Safe unknown labels keep their own
+  folder, missing/unsafe labels become `unknown`, and a detection without a
+  tracker id is labelled `untracked`. The model's original label stays in
+  `detections.original_class_name`.
+- Core schema migration 2 adds `detections.track_id/original_class_name/
+  model_id/model_version/backend/evidence_id/evidence_path/evidence_status`
+  and `evidence_files.detection_id/class_name` in place; existing rows and
+  databases remain readable.
+- `DetectionRecorder` runs a bounded queue and one storage worker, so the
+  inference thread never encodes images or touches SQLite. Queue drops,
+  stored/failed/skipped images and the last error are reported in health.
+- Capture modes `first` (default), `best`, `interval` and `all`, plus
+  `STORAGE_MAX_IMAGES_PER_TRACK` and `STORAGE_SAVE_DETECTION_CROPS`.
+  Detection policy `all` (default) persists every detection, `events_only`
+  only record-linked detections and `off` persists nothing.
+- One combined `data/events/detections/detections.csv` carries every detection
+  with class, confidence, box, track, model provenance, evidence
+  path/status/existence and record link. `ingrav-storage export` regenerates
+  it atomically; `--full` adds the optional `evidence_index.csv`,
+  `model_runs.csv` and `inbound_events.csv` audit exports. `ingrav-storage
+  health` reports row counts and stored rows with missing files.
+- `STORAGE_DETECTION_IMAGE_MODE`, `STORAGE_DETECTION_LAYOUT`,
+  `STORAGE_SAVE_DETECTION_CROPS`, `STORAGE_SAVE_ANNOTATED_FRAMES`,
+  `STORAGE_CAPTURE_INTERVAL_S`, `STORAGE_MAX_IMAGES_PER_TRACK`,
+  `STORAGE_CSV_AUTO_EXPORT` and `STORAGE_EXPORT_ON_SHUTDOWN` are validated
+  centrally and documented in `.env.example` and `docs/CONFIG.md`.
+- The evidence writer enforces `STORAGE_MIN_FREE_GB` and supports PNG as well
+  as JPEG through one lazy codec adapter.
+- Tests for flat plural class paths, canonicalisation, crop clamping, every
+  capture mode, failed writes, schema v1 → v2 upgrade, CSV
+  idempotency/quoting/formula guarding/missing files, the storage CLI and a
+  synthetic-video + fake-backend engine run producing `cars`/`trucks` folders,
+  rows and the combined CSV.
+- New `docs/modules/MODULE_03.md` with the storage contract and validation
+  instructions; README, architecture, config and repository map updated.
+
+### Changed — live detection storage (2026-12-12)
+- Detection output is simpler to inspect: one `data/events/detections/` folder
+  with flat `cars/`, `trucks/`, `buses/` class folders and one combined
+  `detections.csv`. The previous date/camera/track tree and the automatic
+  three extra CSVs were removed from the live path; `ingrav-storage export
+  --full` still produces the audit CSVs.
+- `STORAGE_DETECTIONS_POLICY` now defaults to `all`, so accepted detections are
+  stored even before zone events can link them to an inbound record.
+- `STORAGE_DETECTIONS_POLICY=off` now writes no detection images as well as no
+  rows; `events_only` no longer stores unlinked unassigned crops.
+- The live engine no longer constructs or calls the legacy `EvidenceStore`;
+  the class remains only as a deprecated compatibility API with no call sites.
+- `ingrav-inbound export` now writes `detections.csv` and `evidence_index.csv`
+  with the canonical storage schema instead of a second, reduced format, so
+  the inbound and storage CLIs cannot overwrite each other with conflicting
+  columns. Record evidence moved to
+  `data/events/records/{record_id}/{role}/` for new writes; stored relative
+  paths in existing databases remain readable and are never moved.
+
 ### Added — platform 0.2.0 (2026-12-10)
 - One `ingrav` namespace with `contracts`, `runtime`, `foundation`,
   `capabilities`, `usecases` and `apps` layers; layer/sibling/heavy-import

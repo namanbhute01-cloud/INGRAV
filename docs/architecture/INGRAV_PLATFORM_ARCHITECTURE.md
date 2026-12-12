@@ -2,8 +2,8 @@
 
 **Reusable foundation for camera-based use cases:** Module 01 *Video Source* · Module 02 *Detection* · Module 03 *Storage*, with capabilities and use cases on top.
 
-**Status:** implementation baseline for `ingrav` 0.2.0 (target layout reached through staged, behaviour-preserving moves with deprecation shims) · **Updated:** 10 Dec 2026
-**Basis:** the local repository was read and exercised. Test results on this date: `718 passed, 8 skipped`, `ruff check` clean, `ruff format --check` clean, `mypy src` clean, `lint-imports` clean.
+**Status:** implementation baseline for `ingrav` 0.2.0 with live detection routed through Module 03 · **Updated:** 12 Dec 2026
+**Basis:** the local repository was read and exercised. Test results on this date: `753 passed, 8 skipped`, `ruff check` clean, `ruff format --check` clean, `mypy src` clean, `lint-imports` clean.
 **Supersedes:** `INGRAV_ARCHITECTURE.md` §4–§8 for structural layout. Domain designs for ANPR, events and the transaction record remain valid and are re-homed here.
 
 This document separates three things that the earlier draft mixed:
@@ -65,7 +65,7 @@ Principles:
 | “Module 03 owns `vehicle_events`, `material_records`.” | Rejected. Storage owns generic entities; `inbound_visit` is a use-case document. |
 | “`CAMERAS=01,02` and `INGRAV_PROFILE` are the current contract.” | Not implemented. One camera block is active today; more cameras are added by extending `config/cameras.yaml`. |
 | “Evidence folders are `vehicle/`, `number_plate/`.” | Rejected. Storage uses a generic `role` supplied by the use case (`gate_front`, `side_view`, `plate`, …). |
-| “Detections are always persisted.” | Policy is `events_only` by default; the live engine does not yet link detections to records because zone events are not implemented. |
+| “Detections are always persisted.” | Policy is `all` by default; the live engine does not yet link detections to records because zone events are not implemented. `events_only` remains available for record-linked-only capture. |
 | “A separate `IdService` class exists.” | The allocation API exists on `RecordStore`; extracting a service is a target. |
 
 ---
@@ -99,16 +99,17 @@ RTSP/file/webcam/image_dir/push
         │  FrameSource → FrameReader (latest-frame slot, watchdog)
         ▼
 per-camera LiveDetectionWorker (Module 02 backend on padded ROI crop)
-        │  tracking (IoU) + legacy crop evidence
+        │  tracking (IoU) → bounded storage queue → Module 03 worker
         ▼
 web preview, ANPR worker (when enabled), health
 ```
 
-**Module 03 is implemented as a library and CLI, not yet wired to live zone events**
+**Module 03 persists live detections; zone events are not wired yet**
 
 ```
 RecordStore ── records · log · snapshots · detections · model runs
 EvidenceWriter ── pending → stored/failed · manifest · sweeper
+DetectionRecorder ── bounded queue · capture modes · plural class folders
 InboundGoodsService ── record lifecycle, checklist, CSV/receipts
         ▲
         └── ingrav-inbound CLI (create / verify / evidence / close / export)
@@ -376,8 +377,9 @@ Model selection, ROI/region preprocessing, backend inference and postprocessing.
 | `foundation/detection/evaluation/` | Replay benchmark: identical frames/crops, cold/first/p50/p95, FPS, RSS, optional precision/recall/F1/mIoU, JSON/Markdown reports, annotated frames. |
 | `foundation/detection/visualization/` | Box/label renderer. |
 | `runtime/model_registry.py` | Registry parser and selector. |
-| `apps/live.py` | Per-camera worker: sample FPS, motion gate, backend call, IoU tracking, legacy crop evidence, result publish. |
-| `apps/detection_cli.py` | `check`, `preview`, `benchmark`, `edit-roi`. |
+| `apps/cli/live.py` | Per-camera worker: sample FPS, motion gate, backend call, IoU tracking, result publish. |
+| `apps/detection_storage.py` | Detection persistence: bounded queue, storage worker, capture modes, evidence linking, fail-soft health. |
+| `apps/cli/detection_cli.py` | `check`, `preview`, `benchmark`, `edit-roi`. |
 
 **Not implemented:** ONNX backend, shared model service with one loaded instance for all cameras, warm-up/hot reload/fallback profiles, checksum verification CLI, class-alias taxonomy, detector-side region specs.
 
@@ -470,13 +472,17 @@ evidence_files(
   role TEXT NOT NULL, kind TEXT NOT NULL, rel_path TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('pending','stored','failed','orphan')),
   sha256 TEXT, size INTEGER, width INTEGER, height INTEGER,
-  captured_at TEXT, created_at TEXT NOT NULL, error TEXT, meta_json TEXT
+  captured_at TEXT, created_at TEXT NOT NULL, error TEXT, meta_json TEXT,
+  detection_id INTEGER, class_name TEXT          -- core migration 2
 );
 
 detections(
   id INTEGER PRIMARY KEY AUTOINCREMENT, camera_id TEXT, frame_id INTEGER,
   captured_at TEXT, class_name TEXT, confidence REAL,
-  x1 REAL, y1 REAL, x2 REAL, y2 REAL, model_run_id TEXT, record_id TEXT
+  x1 REAL, y1 REAL, x2 REAL, y2 REAL, model_run_id TEXT, record_id TEXT,
+  track_id INTEGER, original_class_name TEXT,      -- core migration 2
+  model_id TEXT, model_version TEXT, backend TEXT,
+  evidence_id TEXT, evidence_path TEXT, evidence_status TEXT
 );
 
 model_runs(
@@ -502,13 +508,14 @@ Namespaces currently in use:
 | Class | Responsibility |
 |---|---|
 | `RecordStore` | One WAL connection guarded by an `RLock`; create/get/list/update records; snapshot chain with `prev_hash`; `verify_chain`; append-only deduplicated log; ID allocation; health. |
-| `EvidenceRepository` | Create pending rows, mark stored/failed, read by record/status. |
-| `EvidenceWriter` | JPEG encode via a narrow codec adapter; staged file write; manifest; stale-pending sweep; orphan report. |
-| `DetectionRepository` | Append detections, link to records, list by record/camera, count, delete. |
-| `ModelRunRepository` | Start/finish/get reproducible model runs. |
+| `EvidenceRepository` | Create pending rows, mark stored/failed, read by record/status/detection, count by status, list all for export. |
+| `EvidenceWriter` | JPEG/PNG encode via a narrow codec adapter; staged file write; free-space guard; manifest; stale-pending sweep; orphan report; `capture_detection` for the flat plural class-folder layout. |
+| `DetectionRepository` | Append detections with track/model/evidence metadata, attach evidence outcome, link to records, list by record/camera/all, count, delete. |
+| `ModelRunRepository` | Start/finish/get/list reproducible model runs. |
+| `StorageExporter` | Rebuild the combined `detections.csv` from SQLite with real-file checks; `export_all` writes the optional audit CSVs for `--full`. |
 | Exporters | `Column`, dot/JSON-pointer path resolution, atomic CSV, locked append, JSONL, formula-injection guard. |
 
-**Not implemented:** separate `IdService` class, `memory` adapter, Postgres adapter, audit repository, outbox worker, backup/restore API, retention/purge jobs, disk-free guard, evidence manifest verification CLI.
+**Not implemented:** separate `IdService` class, `memory` adapter, Postgres adapter, audit repository, outbox worker, backup/restore API, retention/purge jobs, evidence manifest verification CLI.
 
 ### 9.4 IDs
 
@@ -519,16 +526,49 @@ Namespaces currently in use:
 `PathManager` is the only component that builds evidence paths. Default template:
 
 ```
-{root}/{yyyy}/{mm}/{dd}/{record_id}/{role}/{name}.{ext}
+{root}/records/{record_id}/{role}/{name}.{ext}
 ```
 
 Unassigned evidence uses `_unassigned/{yyyy}-{mm}-{dd}/{camera_id}/{name}.{ext}`. Components are sanitised, the resolver rejects absolute paths and traversal, and the database stores only relative paths.
 
 `PathManager.build` and `PathManager.build_unassigned` accept an optional
 `class_name`. When it is given, a class directory is inserted immediately
-before the file name, so detection evidence for one class only lives in that
-class folder (for example `.../detection/truck/crop.jpg`). Evidence that is
-not detection-derived passes no `class_name` and keeps the template above.
+before the file name, so record-owned evidence can carry a class folder (for
+example `.../INV-1/detection/truck/crop.jpg`). Evidence that is not
+detection-derived passes no `class_name` and keeps the template above.
+
+Detection evidence uses one flat folder per plural class:
+
+```
+{root}/detections/{plural-class}/{yyyy-mm-dd_HH-MM-SS}_{camera_id}_{track_group}_{name}.{ext}
+{root}/detections/detections.csv
+```
+
+`track_group` is `track_0001` for a tracker id or `untracked` when no id
+exists; an id is never invented. The folder is the operator-facing plural name
+from `contracts/taxonomy.detection_folder_name` (`car` → `cars`, `truck` →
+`trucks`, `bus` → `buses`); the database keeps the singular canonical class
+from `contracts/taxonomy.class_directory_name` (`lorry` → `truck`,
+`motorbike` → `motorcycle`). A safe unknown label keeps its own folder and a
+missing/unsafe label becomes `unknown`. Class folders stay flat; the filename
+carries timestamp, camera, track and evidence id. The model's original label is
+stored in `detections.original_class_name`.
+
+`EvidenceWriter.capture_detection` writes this layout and records
+`evidence_files.detection_id` plus `evidence_files.class_name`. The detection
+row keeps `evidence_id`, `evidence_path` and `evidence_status`, so a stored,
+failed or absent image is explicit rather than inferred from the filename.
+
+Live detection uses `apps/detection_storage.DetectionRecorder`:
+
+- the inference callback only clamps/copies a crop and enqueues a job on a
+  bounded queue;
+- one storage worker encodes images, writes evidence and touches SQLite;
+- `STORAGE_DETECTIONS_POLICY` is `all` (default), `events_only` or `off`;
+- `STORAGE_DETECTION_IMAGE_MODE` is `first`, `best`, `interval` or `all`,
+  bounded by `STORAGE_MAX_IMAGES_PER_TRACK`;
+- queue drops, images stored/failed/skipped and the last error are exposed in
+  health; failures never stop detection.
 
 Write protocol:
 
@@ -554,7 +594,33 @@ Any `OSError` removes the partial file and marks the row `failed` with a bounded
 - leading `= + - @` neutralised with an apostrophe;
 - ISO-8601 timestamps.
 
-The inbound use case owns its columns and receipt layout. **Not implemented:** YAML export templates, monthly rotation, outbox-driven append, `export --rebuild`, HTML receipt.
+The inbound use case owns its columns and receipt layout.
+
+The operator-facing dataset is one combined CSV rebuilt by `StorageExporter`
+and the `ingrav-storage` CLI inside the detection folder:
+
+```
+{STORAGE_EVIDENCE_ROOT}/detections/detections.csv
+```
+
+It carries every detection row with canonical and original class, track, box,
+model provenance, evidence path/status/exists, checksum/dimensions and the
+record link. `ingrav-storage export --full` additionally writes the optional
+audit datasets under `STORAGE_EXPORT_ROOT`:
+
+| Dataset | Rows | Notes |
+|---|---|---|
+| `evidence_index.csv` | every evidence row | relative path only when a `stored` file exists; SHA-256/size/dimensions |
+| `model_runs.csv` | every model run | backend, version, checksum, device, imgsz, config JSON |
+| `inbound_events.csv` | closed `inbound_visit` records | inbound use-case columns |
+
+Each export is a full atomic rewrite of a deterministic scan, so repeated runs
+are byte-identical and never append duplicates. `ingrav-storage health` checks
+that every `stored` evidence row still resolves to a file. The engine
+regenerates the combined CSV every 60 s (`STORAGE_CSV_AUTO_EXPORT`) or once on
+graceful shutdown (`STORAGE_EXPORT_ON_SHUTDOWN`).
+
+**Not implemented:** YAML export templates, monthly rotation, outbox-driven append, HTML receipt.
 
 ### 9.7 SQLite operating rules
 
@@ -633,7 +699,7 @@ sweep [--stale-minutes N]
 health
 ```
 
-`export` writes `inbound_events.csv`, `evidence_index.csv`, `detections.csv` and one text receipt per closed record under `receipts/`. Neither CSV nor receipt is hand-edited; both are regenerated from SQLite.
+`export` writes `inbound_events.csv`, `evidence_index.csv`, `detections.csv` and one text receipt per closed record under `receipts/`. Detection and evidence files use the canonical `StorageExporter` schema shared with `ingrav-storage export`. Neither CSV nor receipt is hand-edited; both are regenerated from SQLite.
 
 **Not implemented:** zone-event-driven record creation, PO/weighbridge integrations, cargo/cover measurement, HTML receipt, operator UI, record media viewer.
 
@@ -711,7 +777,7 @@ STORAGE_EVIDENCE_ROOT=data/events
 STORAGE_EXPORT_ROOT=data/exports
 STORAGE_IMAGE_FORMAT=jpg          # jpg | png
 STORAGE_IMAGE_QUALITY=90
-STORAGE_DETECTIONS_POLICY=events_only   # events_only | all | off
+STORAGE_DETECTIONS_POLICY=all   # all | events_only | off
 STORAGE_MIN_FREE_GB=5
 
 CACTUS_TELEMETRY=0
@@ -769,13 +835,14 @@ Two lanes: lossy live frames/detections (latest-wins, counted drops) and lossles
 
 ## 15. Testing and CI
 
-Current commands and status (10 Dec 2026):
+Current commands and status (12 Dec 2026):
 
 ```bash
-.venv/bin/python -m pytest -q          # 668 passed, 8 skipped
-.venv/bin/ruff check .                 # clean
-.venv/bin/ruff format --check .        # clean
+.venv/bin/python -m pytest -q          # 753 passed, 8 skipped
+.venv/bin/ruff check src tests tools   # clean
+.venv/bin/ruff format --check src tests tools  # clean
 .venv/bin/mypy src                     # clean
+.venv/bin/lint-imports                 # contracts kept
 ```
 
 | Level | What exists |
@@ -812,7 +879,8 @@ Not implemented: import-linter (the pytest AST test is the current gate), path-f
 | Move video source, detection backends/evaluation/regions, storage, ANPR and app files under `ingrav` | Done. |
 | Keep old import paths as warning shims | Done. |
 | Remove detection→video runtime coupling with a local `FrameSource` Protocol | Done. |
-| Move legacy crop evidence out of foundation storage into `apps/evidence.py` | Done. |
+| Move legacy crop evidence out of foundation storage into `apps/evidence.py` | Done; the class is deprecated. |
+| Route live detection through Module 03 (`DetectionRecorder`, flat plural class folders, bounded worker) | Done. |
 | Update tests, scripts and package metadata | Done. |
 | Remove shims | One release after no deprecation warnings; **not yet**. |
 | Split distributions | Not planned until a second project needs it. |
@@ -830,7 +898,7 @@ Rollback remains the `pre-restructure` tag; every stage is intended to be a smal
 | R2 | Module 01 sources and reader | **Done for OpenCV, RTSP/file/webcam/image_dir/url/push**; PyAV/record/probe CLI open. |
 | R3 | Module 02 registry/backends/pipeline | **Done for YOLO/Mirage/fake + registry selection; frame gate, model loader and the shared detection service are in place**; hot reload open. |
 | R4 | Module 03 schema/evidence/exporters/CLI | **Done for records, evidence, detections, model runs, CSV/receipt/CLI**; retention/backup/outbox open. |
-| R5 | Foundation-only end-to-end + storage ports in web | **Not done**; live engine still writes legacy crops. |
+| R5 | Foundation-only end-to-end + storage ports in web | **Done for live detection**: bounded Module 03 worker, flat plural class folders, combined CSV, schema v2; zone-event links open. |
 | R6 | Capabilities re-homed | ANPR and IoU tracking **done**; zone events **not done**; `cargo_inspection/` is an inert skeleton. |
 | R7 | Inbound-goods v0 | Record lifecycle, verification, evidence and exports **done**; event-driven creation/operator UI **not done**. |
 | R8+ | Cargo, PO/weighbridge rules, hardware adaptivity, hardening | Not started. |
@@ -838,11 +906,10 @@ Rollback remains the `pre-restructure` tag; every stage is intended to be a smal
 ### 18.1 Next concrete steps
 
 1. Implement `capabilities/zone_events` (enter/exit/confirm, dedup, best frame) against `TrackedDetection`.
-2. Wire zone events to `InboundGoodsService` and persist detections with `record_id`; keep `STORAGE_DETECTIONS_POLICY=events_only`.
-3. Add a single storage writer/outbox path and route live evidence through `EvidenceWriter` instead of the legacy crop store.
-4. Add retention, disk guard, backup/restore and `storage verify/sweep/export` CLI commands.
-5. Add `tests` for the real RTSP path and accurate ANPR only when owner clips/credentials exist.
-6. Keep the import-linter gate (layers, sibling independence, contracts purity) alongside the pytest AST checks, and refresh this document after each stage.
+2. Wire zone events to `InboundGoodsService` and attach `record_id` to live detections; the default `all` policy already saves them, and `events_only` becomes useful once linking exists.
+3. Add retention, backup/restore and the remaining `storage verify/sweep` CLI commands; move from the single recorder worker to a shared outbox if a second writer appears.
+4. Add `tests` for the real RTSP path and accurate ANPR only when owner clips/credentials exist.
+5. Keep the import-linter gate (layers, sibling independence, contracts purity) alongside the pytest AST checks, and refresh this document after each stage.
 
 ---
 
@@ -853,7 +920,7 @@ Rollback remains the `pre-restructure` tag; every stage is intended to be a smal
 | 1 | Pilot camera count and roles (`gate_front`, `side_view`, `rear_view`, `weighbridge`) | **Open — owner.** |
 | 2 | Capture engine: OpenCV only vs PyAV/GStreamer | **Open.** OpenCV is the only implemented engine. |
 | 3 | Default detector and licence route (Mirage Apache vs Ultralytics AGPL) | **Open — pending evaluation on owner footage.** |
-| 4 | Detections retention beyond event-linked rows | **Open.** Default policy is `events_only`; no retention job yet. |
+| 4 | Detections retention beyond event-linked rows | **Open.** Default policy is `all`; no retention job yet. |
 | 5 | Evidence retention and who may export/edit | **Open.** |
 | 6 | SQLite → Postgres trigger criteria | **Open.** SQLite only today. |
 | 7 | `INV-{year}-{seq:05d}` format and yearly reset | **Implemented** with a year-scoped counter; owner confirmation still useful. |

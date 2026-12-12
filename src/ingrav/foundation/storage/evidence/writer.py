@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import sqlite3
 import uuid
 from collections.abc import Mapping
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from ingrav.contracts.records import EvidenceFile, EvidenceStatus
+from ingrav.contracts.taxonomy import class_directory_name
 from ingrav.foundation.storage.database.records import (
     RecordStore,
     StorageError,
@@ -55,6 +57,8 @@ def _evidence_from_row(row: sqlite3.Row) -> EvidenceFile:
         else None,
         created_at=datetime.fromisoformat(str(created).replace("Z", "+00:00")) if created else None,
         error=str(row["error"]) if row["error"] is not None else None,
+        detection_id=int(row["detection_id"]) if row["detection_id"] is not None else None,
+        class_name=str(row["class_name"]) if row["class_name"] is not None else None,
         meta=__import__("json").loads(str(row["meta_json"] or "{}")),
     )
 
@@ -76,6 +80,8 @@ class EvidenceRepository:
         rel_path: str,
         captured_at: datetime | None,
         meta: Mapping[str, Any] | None = None,
+        class_name: str | None = None,
+        detection_id: int | None = None,
     ) -> EvidenceFile:
         with self.store._lock:
             connection = self.store.connection
@@ -83,8 +89,8 @@ class EvidenceRepository:
                 """
                 INSERT INTO evidence_files (
                   evidence_id, record_id, camera_id, role, kind, rel_path, status,
-                  captured_at, created_at, meta_json
-                ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+                  captured_at, created_at, meta_json, class_name, detection_id
+                ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
                 """,
                 (
                     evidence_id,
@@ -100,6 +106,8 @@ class EvidenceRepository:
                     else None,
                     utc_now().isoformat(timespec="milliseconds").replace("+00:00", "Z"),
                     to_json(meta or {}),
+                    class_name,
+                    detection_id,
                 ),
             )
             row = connection.execute(
@@ -166,6 +174,31 @@ class EvidenceRepository:
             ).fetchall()
             return [_evidence_from_row(row) for row in rows]
 
+    def list_all(self, *, limit: int = 1_000_000) -> list[EvidenceFile]:
+        """Return every evidence row oldest first, for CSV regeneration."""
+        with self.store._lock:
+            rows = self.store.connection.execute(
+                "SELECT * FROM evidence_files ORDER BY created_at, evidence_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [_evidence_from_row(row) for row in rows]
+
+    def list_for_detection(self, detection_id: int) -> list[EvidenceFile]:
+        with self.store._lock:
+            rows = self.store.connection.execute(
+                "SELECT * FROM evidence_files WHERE detection_id = ? ORDER BY created_at",
+                (detection_id,),
+            ).fetchall()
+            return [_evidence_from_row(row) for row in rows]
+
+    def count_by_status(self) -> dict[str, int]:
+        """Count evidence rows per lifecycle status."""
+        with self.store._lock:
+            rows = self.store.connection.execute(
+                "SELECT status, COUNT(*) FROM evidence_files GROUP BY status"
+            ).fetchall()
+        return {str(row[0]): int(row[1]) for row in rows}
+
     def list_unassigned(
         self, *, camera_id: str | None = None, limit: int = 1_000
     ) -> list[EvidenceFile]:
@@ -195,12 +228,20 @@ class EvidenceWriter:
         paths: PathManager,
         *,
         jpeg_quality: int = 90,
+        image_format: str = "jpg",
+        min_free_gb: float = 0.0,
     ) -> None:
         if not 1 <= jpeg_quality <= 100:
             raise ValueError("jpeg_quality must be in [1, 100]")
+        if image_format not in {"jpg", "png"}:
+            raise ValueError("image_format must be 'jpg' or 'png'")
+        if min_free_gb < 0:
+            raise ValueError("min_free_gb must be >= 0")
         self.repository = repository
         self.paths = paths
         self.jpeg_quality = jpeg_quality
+        self.image_format = image_format
+        self.min_free_gb = min_free_gb
 
     def capture(
         self,
@@ -220,18 +261,24 @@ class EvidenceWriter:
         When *class_name* is given, the path gets a class directory before
         the file name.
         """
-        from ingrav.foundation.storage.codec import encode_jpeg
+        from ingrav.foundation.storage.codec import encode_image
 
         when = captured_at or utc_now()
-        data, width, height = encode_jpeg(image_bgr, quality=self.jpeg_quality)
+        data, width, height = encode_image(
+            image_bgr,
+            image_format=self.image_format,
+            quality=self.jpeg_quality,
+        )
         evidence_id = f"EV-{uuid.uuid4().hex[:16]}"
         filename = name or evidence_id
+        normalized_class = class_directory_name(class_name) if class_name is not None else None
         if record_id is None:
             destination = self.paths.build_unassigned(
                 camera_id=camera_id,
                 name=filename,
                 captured_at=when,
-                class_name=class_name,
+                class_name=normalized_class,
+                ext=self.image_format,
             )
         else:
             destination = self.paths.build(
@@ -239,7 +286,8 @@ class EvidenceWriter:
                 role=role,
                 name=filename,
                 captured_at=when,
-                class_name=class_name,
+                class_name=normalized_class,
+                ext=self.image_format,
             )
         return self.write_bytes(
             evidence_id=evidence_id,
@@ -253,6 +301,56 @@ class EvidenceWriter:
             width=width,
             height=height,
             meta=meta,
+            class_name=normalized_class,
+        )
+
+    def capture_detection(
+        self,
+        *,
+        camera_id: str,
+        class_name: str,
+        image_bgr: Any,
+        track_id: int | None = None,
+        detection_id: int | None = None,
+        captured_at: datetime | None = None,
+        kind: str = "detection",
+        meta: Mapping[str, Any] | None = None,
+        record_id: str | None = None,
+        name: str | None = None,
+    ) -> EvidenceFile:
+        """Write one detection crop to the class-first detection layout."""
+        from ingrav.foundation.storage.codec import encode_image
+
+        when = captured_at or utc_now()
+        data, width, height = encode_image(
+            image_bgr,
+            image_format=self.image_format,
+            quality=self.jpeg_quality,
+        )
+        evidence_id = f"EV-{uuid.uuid4().hex[:16]}"
+        normalized_class = class_directory_name(class_name)
+        destination = self.paths.build_detection(
+            class_name=normalized_class,
+            camera_id=camera_id,
+            name=name or evidence_id,
+            track_id=track_id,
+            captured_at=when,
+            ext=self.image_format,
+        )
+        return self.write_bytes(
+            evidence_id=evidence_id,
+            record_id=record_id,
+            camera_id=camera_id,
+            role="detection",
+            kind=kind,
+            destination=destination,
+            data=data,
+            captured_at=when,
+            width=width,
+            height=height,
+            meta=meta,
+            class_name=normalized_class,
+            detection_id=detection_id,
         )
 
     def write_bytes(
@@ -269,6 +367,8 @@ class EvidenceWriter:
         width: int | None = None,
         height: int | None = None,
         meta: Mapping[str, Any] | None = None,
+        class_name: str | None = None,
+        detection_id: int | None = None,
     ) -> EvidenceFile:
         """Staged write used by ``capture`` and by tests/tools with encoded bytes."""
         pending = self.repository.create_pending(
@@ -280,10 +380,13 @@ class EvidenceWriter:
             rel_path=destination.relative,
             captured_at=captured_at,
             meta=meta,
+            class_name=class_name,
+            detection_id=detection_id,
         )
         final = destination.absolute
         partial = final.with_name(final.name + ".partial")
         try:
+            self._require_free_space(final.parent)
             final.parent.mkdir(parents=True, exist_ok=True)
             with partial.open("wb") as handle:
                 handle.write(data)
@@ -306,6 +409,19 @@ class EvidenceWriter:
                 LOGGER.debug("could not remove partial evidence %s", partial)
             LOGGER.warning("evidence write failed: %s", exc)
             return self.repository.mark_failed(pending.evidence_id, f"{type(exc).__name__}: {exc}")
+
+    def _require_free_space(self, directory: Path) -> None:
+        """Refuse a write below the configured free-space floor."""
+        if self.min_free_gb <= 0:
+            return
+        probe = directory
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
+        free_gb = shutil.disk_usage(probe).free / (1024**3)
+        if free_gb < self.min_free_gb:
+            raise OSError(
+                f"free space {free_gb:.2f} GB is below STORAGE_MIN_FREE_GB={self.min_free_gb:g}"
+            )
 
     @staticmethod
     def _fsync_directory(directory: Path) -> None:

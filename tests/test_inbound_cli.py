@@ -113,6 +113,7 @@ def test_evidence_image_is_stored_and_listed(
     output = capsys.readouterr().out
     assert " stored " in output
     assert "gate_front" in output
+    assert "records/" in output
 
     assert _run(tmp_path, "close", record_id) == 0
     capsys.readouterr()
@@ -120,6 +121,16 @@ def test_evidence_image_is_stored_and_listed(
     assert "events:" in capsys.readouterr().out
     for name in ("inbound_events.csv", "evidence_index.csv", "detections.csv"):
         assert (tmp_path / "exports" / name).is_file()
+    assert (
+        (tmp_path / "exports" / "detections.csv")
+        .read_text(encoding="utf-8")
+        .startswith("detection_id,camera_id,frame_id,track_id,")
+    )
+    assert (
+        (tmp_path / "exports" / "evidence_index.csv")
+        .read_text(encoding="utf-8")
+        .startswith("evidence_id,record_id,detection_id,")
+    )
     receipts = list((tmp_path / "exports" / "receipts").glob("*.txt"))
     assert len(receipts) == 1
     assert record_id in receipts[0].name

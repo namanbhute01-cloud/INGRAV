@@ -239,3 +239,56 @@ Initial values; revise once real data exists. Each gate blocks the next stage.
 - [ ] Config, ROI version and model name stored with each event.
 - [ ] `ruff` and `mypy` clean; dependencies pinned.
 - [ ] `CHANGELOG.md` and `docs/DECISIONS.md` updated.
+
+---
+
+## 12. Module 03 storage validation (current)
+
+The V0.1 gates above describe the original detection milestone. The live
+detection → storage integration is validated with the following checks. Full
+detail is in [`docs/modules/MODULE_03.md`](modules/MODULE_03.md).
+
+### 12.1 Automated gate
+
+```bash
+.venv/bin/python -m pytest -q
+.venv/bin/ruff check src tests tools
+.venv/bin/ruff format --check src tests tools
+.venv/bin/mypy src
+.venv/bin/lint-imports
+```
+
+Storage-specific tests must cover: flat plural class paths and `unknown`
+fallback, crop clamping, every capture mode, policy `all|events_only|off`,
+failed evidence, v1 → v2 migration, CSV idempotency/quoting/formula
+guard/missing files, the storage CLI, and a synthetic-video + fake-backend
+engine run that produces `cars`/`trucks` folders, SQLite rows and the combined
+`detections.csv`.
+
+### 12.2 Manual dataset gate (fake backend, no model download)
+
+Set `DETECTION_MODEL=vehicle_fake`, `STORAGE_DETECTIONS_POLICY=all`,
+`STORAGE_DETECTION_IMAGE_MODE=all`, `STORAGE_EXPORT_ON_SHUTDOWN=true`, run
+`./start.sh`, then `./stop.sh` and verify:
+
+- `data/events/detections/cars/...` and `.../trucks/...` contain non-empty
+  JPEGs directly in the class folder;
+- no new files appear under `data/detectedstuff/`;
+- `ingrav-storage health` reports `"ok": true` and
+  `"missing_files": {"count": 0}`;
+- `ingrav-storage export` writes
+  `data/events/detections/detections.csv`, and a second run is byte-identical;
+- every `stored` row in the combined CSV has a non-empty `evidence_path` and
+  `evidence_file_exists=yes`.
+
+### 12.3 Failure gate
+
+- `STORAGE_EVIDENCE_ROOT` pointing at a file, or a free-space floor above the
+  actual free space, must leave detection/preview running and mark evidence
+  `failed` — never `stored`.
+- `STORAGE_DETECTIONS_POLICY=events_only` with no record link must write no
+  detection rows or crops.
+- `STORAGE_DETECTIONS_POLICY=off` must write nothing.
+
+Real RTSP and ANPR accuracy remain **pending owner credentials/labelled
+footage**; do not mark them validated from synthetic data.

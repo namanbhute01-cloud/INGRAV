@@ -17,6 +17,7 @@ from pathlib import Path
 
 from ingrav.contracts.status import VerificationStatus
 from ingrav.foundation.storage.database.records import RecordStore
+from ingrav.foundation.storage.exporters import StorageExporter
 from ingrav.runtime.env import load_env_file
 from ingrav.runtime.storage_config import (
     StorageConfig,
@@ -235,8 +236,19 @@ def _run(args: argparse.Namespace, service: InboundGoodsService, storage: Storag
         out = args.out or args.export_root or storage.export_root
         out.mkdir(parents=True, exist_ok=True)
         _say(args, f"events: {service.export_events(out / 'inbound_events.csv')}")
-        _say(args, f"evidence: {service.export_evidence_index(out / 'evidence_index.csv')}")
-        _say(args, f"detections: {service.export_detections(out / 'detections.csv')}")
+        exporter = StorageExporter(
+            service.records,
+            out,
+            evidence_root=storage.evidence_root,
+        )
+        _say(
+            args,
+            f"evidence: {exporter.export_evidence_index(out / 'evidence_index.csv').path}",
+        )
+        _say(
+            args,
+            f"detections: {exporter.export_detections(out / 'detections.csv').path}",
+        )
         receipt_dir = out / "receipts"
         for record in service.closed_records():
             service.export_receipt(record.record_id, receipt_dir / f"{record.record_id}.txt")

@@ -6,10 +6,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ingrav.contracts.taxonomy import class_directory_name, detection_folder_name
 from ingrav.foundation.storage.database.records import utc_now
 
-DEFAULT_PATH_TEMPLATE = "{yyyy}/{mm}/{dd}/{record_id}/{role}/{name}.{ext}"
+DEFAULT_PATH_TEMPLATE = "records/{record_id}/{role}/{name}.{ext}"
 UNASSIGNED_TEMPLATE = "_unassigned/{yyyy}-{mm}-{dd}/{camera_id}/{name}.{ext}"
+DETECTION_TEMPLATE = "detections/{class_name}/{name}.{ext}"
+UNTRACKED_GROUP = "untracked"
 
 
 class PathError(ValueError):
@@ -106,12 +109,53 @@ class PathManager:
             relative = self._insert_class(relative, class_name)
         return self._checked(relative)
 
+    def build_detection(
+        self,
+        *,
+        class_name: str | None,
+        camera_id: str,
+        name: str,
+        track_id: int | None = None,
+        captured_at: datetime | None = None,
+        ext: str = "jpg",
+    ) -> EvidencePath:
+        """Build a flat detection evidence path inside one plural class folder.
+
+        The layout is
+        ``detections/{plural-class}/{yyyy-mm-dd_HH-MM-SS}_{camera}_{track}_{name}.{ext}``.
+        Everything stays directly inside the class folder, so an operator can
+        open ``detections/cars`` or ``detections/trucks`` and see the images
+        without walking a date/camera tree.  The timestamp and evidence id in
+        the filename keep entries sortable and unique.  A missing or unsafe
+        class becomes ``unknown``; a detection without a tracker-assigned id is
+        labelled ``untracked`` rather than inventing one.
+        """
+        when = (captured_at or utc_now()).astimezone(timezone.utc)
+        group = (
+            f"track_{int(track_id):04d}"
+            if track_id is not None and int(track_id) >= 0
+            else UNTRACKED_GROUP
+        )
+        filename = "_".join(
+            (
+                f"{when:%Y-%m-%d_%H-%M-%S}",
+                safe_component(camera_id, field="camera_id"),
+                safe_component(group, field="track_group"),
+                safe_component(name, field="name"),
+            )
+        )
+        relative = DETECTION_TEMPLATE.format(
+            class_name=detection_folder_name(class_name),
+            name=filename,
+            ext=safe_component(ext.lstrip("."), field="ext"),
+        )
+        return self._checked(relative)
+
     @staticmethod
     def _insert_class(relative: str, class_name: str) -> str:
-        """Insert a sanitized class directory before the file name."""
+        """Insert a normalized class directory before the file name."""
         parts = relative.split("/")
-        class_component = safe_component(class_name, field="class_name")
-        parts.insert(len(parts) - 1, class_component)
+        parts.insert(len(parts) - 1, class_directory_name(class_name))
         return "/".join(parts)
 
     def _checked(self, relative: str) -> EvidencePath:
@@ -130,7 +174,9 @@ class PathManager:
 
 __all__ = [
     "DEFAULT_PATH_TEMPLATE",
+    "DETECTION_TEMPLATE",
     "UNASSIGNED_TEMPLATE",
+    "UNTRACKED_GROUP",
     "EvidencePath",
     "PathError",
     "PathManager",

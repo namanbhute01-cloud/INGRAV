@@ -9,6 +9,17 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+UNKNOWN_CLASS = "unknown"
+
+DETECTION_FOLDER_ALIASES: dict[str, str] = {
+    "car": "cars",
+    "truck": "trucks",
+    "bus": "buses",
+    "motorcycle": "motorcycles",
+    "licence_plate": "licence_plates",
+    UNKNOWN_CLASS: UNKNOWN_CLASS,
+}
+
 CLASS_ALIASES: dict[str, tuple[str, ...]] = {
     "truck": (
         "truck",
@@ -49,4 +60,49 @@ def canonical_class(raw_name: str, classes: Sequence[str] | None = None) -> str 
     return None
 
 
-__all__ = ["CLASS_ALIASES", "canonical_class"]
+def class_directory_name(raw_name: str | None) -> str:
+    """Return a safe, canonical class folder name for detection evidence.
+
+    Known aliases map onto the canonical taxonomy labels (``lorry`` →
+    ``truck``, ``motorbike`` → ``motorcycle``).  A label that is not in the
+    taxonomy keeps its lower-case spelling, so a future custom class such as
+    ``forklift`` gets its own folder without a code change.  Missing, empty,
+    path-like or otherwise unsafe labels fall back to ``unknown``.
+
+    This is a storage decision only: the model's original label is preserved
+    separately for audit.
+    """
+    if raw_name is None:
+        return UNKNOWN_CLASS
+    name = raw_name.strip().lower()
+    if not name or name in {".", ".."} or "/" in name or "\\" in name:
+        return UNKNOWN_CLASS
+    canonical = canonical_class(name, tuple(CLASS_ALIASES))
+    if canonical is not None:
+        return canonical
+    cleaned = "".join(
+        character if character.isalnum() or character in "._-" else "_" for character in name
+    ).strip("._-")
+    return cleaned[:64] or UNKNOWN_CLASS
+
+
+def detection_folder_name(raw_name: str | None) -> str:
+    """Return the human-friendly detection folder for one class.
+
+    Detection crops live in plural class folders (``cars``, ``trucks``,
+    ``buses``) so an operator can find them at a glance, while the database
+    keeps the singular canonical class.  A custom class keeps its canonical
+    safe name and a missing/unsafe class becomes ``unknown``.
+    """
+    canonical = class_directory_name(raw_name)
+    return DETECTION_FOLDER_ALIASES.get(canonical, canonical)
+
+
+__all__ = [
+    "CLASS_ALIASES",
+    "DETECTION_FOLDER_ALIASES",
+    "UNKNOWN_CLASS",
+    "canonical_class",
+    "class_directory_name",
+    "detection_folder_name",
+]

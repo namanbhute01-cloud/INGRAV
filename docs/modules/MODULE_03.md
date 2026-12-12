@@ -1,0 +1,346 @@
+# Module 03 — Storage, evidence and exports
+
+**State:** implemented for records, evidence, detections, model runs, live
+detection persistence and database-driven CSV exports. Retention jobs, outbox
+delivery and backup/restore APIs remain open.
+
+Module 03 is the only component that writes evidence files, SQLite rows or
+dataset exports. Foundation modules stay siblings: detection and video source
+never import storage; the app layer composes them.
+
+---
+
+## 1. Responsibilities
+
+| Area | Implementation |
+|---|---|
+| Database | `foundation/storage/database/` — one WAL connection per path, namespaced migrations, repositories |
+| Evidence files | `foundation/storage/evidence/` — path manager, staged writer, manifest, sweeper |
+| Image codec | `foundation/storage/codec.py` — the only storage file importing OpenCV, lazily |
+| Exports | `foundation/storage/exporters/` — atomic CSV, JSONL, JSON, formula guard |
+| Live wiring | `apps/detection_storage.py` — bounded queue + storage worker |
+| Operator CLI | `apps/cli/storage_cli.py` — `ingrav-storage export|health` |
+
+SQLite is the source of truth. CSV, JSONL, receipts and manifests are
+generated artefacts and are never edited by hand.
+
+---
+
+## 2. Tables
+
+Core migration 1 creates `records`, `record_log`, `record_snapshots`,
+`evidence_files`, `detections`, `model_runs`, `audit`, `counters` and `outbox`.
+Core migration 2 adds detection/evidence provenance in place:
+
+```sql
+-- detections
+track_id INTEGER,
+original_class_name TEXT,
+model_id TEXT,
+model_version TEXT,
+backend TEXT,
+evidence_id TEXT,
+evidence_path TEXT,
+evidence_status TEXT
+
+-- evidence_files
+detection_id INTEGER,
+class_name TEXT
+```
+
+Migration 2 also adds camera/time, class and detection/status indexes. Existing
+databases are upgraded in place; older rows keep `NULL` in the new columns and
+remain readable.
+
+`evidence_files.status` is one of `pending`, `stored`, `failed`, `orphan`.
+A detection row links to at most one primary evidence row through
+`evidence_id`; returned/annotated variants remain queryable through
+`evidence_files.detection_id`.
+
+---
+
+## 3. Evidence layouts
+
+### 3.1 Detection evidence (one folder, plural classes)
+
+```
+{STORAGE_EVIDENCE_ROOT}/detections/{plural-class}/{yyyy-mm-dd_HH-MM-SS}_{camera_id}_{track}_{evidence_id}.{ext}
+```
+
+Example:
+
+```
+data/events/detections/cars/2026-12-12_12-15-30_CAM_01_track_0001_EV-a2821dc39d4d4285.jpg
+data/events/detections/trucks/2026-12-12_12-16-02_CAM_01_track_0002_EV-1b04e4c7b6de5190.jpg
+data/events/detections/detections.csv
+```
+
+- `plural-class`: the operator-facing folder from
+  `contracts/taxonomy.detection_folder_name` (`car` → `cars`, `truck` →
+  `trucks`, `bus` → `buses`). The database still stores the canonical singular
+  class (`lorry` → `truck`, `motorbike` → `motorcycle`). An unrecognised but
+  safe label keeps its own lower-case folder; blank, path-like or unsafe labels
+  become `unknown`.
+- Class folders stay flat. No year/month/day/camera/track directories are
+  created under `detections/`.
+- `track`: `track_0001` for tracker ids, or `untracked` when no id exists.
+  Track ids are never invented.
+- `evidence_id`: `EV-<16 hex>`, generated before the staged write. The
+  timestamp, camera, track and id in the filename keep entries unique and
+  sortable.
+- The original model label is preserved separately in
+  `detections.original_class_name`; canonicalisation never rewrites what the
+  model reported.
+
+### 3.2 Record evidence
+
+```
+{STORAGE_EVIDENCE_ROOT}/records/{record_id}/{role}/{evidence_id}.{ext}
+```
+
+Record-owned evidence (entry, number plate, cargo, weighbridge) keeps the
+record-oriented layout. The class folder is not used there. `PathManager.build`
+still accepts an optional `class_name` for callers that want one, inserted
+before the file name.
+
+All components are sanitised; the resolver rejects absolute paths, traversal
+and symlinks outside the evidence root.
+
+### 3.3 Staged write protocol
+
+1. Insert `evidence_files` with `status=pending` and the intended `rel_path`.
+2. Encode the image (JPEG/PNG).
+3. Check `STORAGE_MIN_FREE_GB`; refuse the write below the floor.
+4. Write `<name>.partial` in the destination directory.
+5. `flush` + `fsync` the file.
+6. `os.replace` to the final name; best-effort directory `fsync`.
+7. Mark `stored` with SHA-256, size, width and height.
+
+Any failure removes the partial file and marks the row `failed` with a bounded
+error. A failed write is never reported as stored. `sweep(stale_minutes)`
+finalises pending rows whose file exists and fails the rest; `orphans()` lists
+files no row points at. Files are never auto-deleted by these operations.
+
+---
+
+## 4. Live detection persistence
+
+`DetectionRecorder` receives accepted tracked detections from the engine's
+result callback.
+
+**Inference thread:** clamp/copy the crop, snapshot a little metadata, enqueue
+a job on a bounded `queue.Queue` (default 64). It never encodes an image, never
+touches SQLite and never waits on disk. If the queue is full the job is
+dropped, counted, and logged once; detection and preview continue.
+
+**Storage worker:** a single daemon thread creates model-run rows, appends
+detection rows, evaluates the capture policy, encodes/writes evidence and
+updates the detection's evidence fields. Exceptions are logged and swallowed.
+`finish()` drains the queue, force-flushes a pending `best` crop and closes
+model runs. Orderly shutdown is bounded (10 s).
+
+### 4.1 Record policy — `STORAGE_DETECTIONS_POLICY`
+
+| Value | Behaviour |
+|---|---|
+| `all` | Every accepted detection gets a row; evidence follows the image mode. **Default.** |
+| `events_only` | Only detections with a `record_id` are persisted. |
+| `off` | No detection rows and no detection images. |
+
+Detection never creates an inbound record. `events_only` intentionally stores
+nothing while zone events have not linked a record; the default `all` saves
+every accepted detection.
+
+### 4.2 Image policy — `STORAGE_DETECTION_IMAGE_MODE`
+
+| Value | Behaviour |
+|---|---|
+| `first` | One crop per `(camera, track)` — the first successfully stored crop. **Default.** |
+| `best` | Keep the highest `confidence × sharpness` crop; flush when the track goes idle, when the best map overflows, or at shutdown. |
+| `interval` | Store at most one crop per track every `STORAGE_CAPTURE_INTERVAL_S` seconds. |
+| `all` | Store every accepted crop, bounded by `STORAGE_MAX_IMAGES_PER_TRACK` per track. |
+
+`STORAGE_SAVE_DETECTION_CROPS=false` keeps rows but writes no crops.
+`STORAGE_SAVE_ANNOTATED_FRAMES=true` additionally stores a box-annotated frame
+for each stored crop. `STORAGE_DETECTION_LAYOUT` only accepts `class_first`,
+which means one plural class folder per vehicle type.
+
+Track state maps are bounded; stale entries are dropped when the map grows past
+4096 tracks. `_best` candidates are capped at 128 tracks.
+
+### 4.3 Health
+
+`GET /api/health` includes `storage` with:
+
+- `enabled`, `ok`, `detections`, `evidence`, `evidence_status`;
+- `detections_policy`, `detection_image_mode`, `model_runs`;
+- `queue_depth`, `queue_dropped`, `images.{stored,failed,skipped,annotated}`;
+- `last_error` and the CSV `export` status.
+
+No paths or plate text are exposed.
+
+---
+
+## 5. CSV exports
+
+`ingrav-storage export` rebuilds the one combined dataset from SQLite and
+writes it beside the images:
+
+```
+{STORAGE_EVIDENCE_ROOT}/detections/detections.csv
+```
+
+| Column group | Contents |
+|---|---|
+| detection | id, camera, frame, track, timestamp, canonical + original class, confidence, box |
+| model | model id/version, backend, model-run id |
+| evidence | evidence id, relative path, status, file-exists flag, SHA-256, size, dimensions |
+| record | record id when linked |
+
+`ingrav-storage export --full` additionally writes the optional audit datasets
+under `STORAGE_EXPORT_ROOT`:
+
+| File | Source | Contents |
+|---|---|---|
+| `evidence_index.csv` | `evidence_files` | evidence id, record/detection link, camera, class, kind, timestamp, relative path, SHA-256, size, dimensions, status |
+| `model_runs.csv` | `model_runs` | run id, model id/version, backend, checksum, device, imgsz, start/end, config JSON |
+| `inbound_events.csv` | closed `inbound_visit` records | the inbound use-case column contract |
+
+Properties:
+
+- rebuilt from SQLite on every run, never appended from the video loop;
+- atomic `os.replace`, UTF-8, RFC-4180 quoting;
+- formula injection (`= + - @`) neutralised with a leading apostrophe;
+- deterministic ordering, so a second run is byte-identical;
+- evidence paths are relative to `STORAGE_EVIDENCE_ROOT`;
+  `evidence_file_exists` reports the real file state honestly and missing
+  files are counted, not faked.
+
+`ingrav-storage health` prints JSON row counts and missing-file details. It
+exits `0` only when SQLite is readable and no stored evidence path is broken.
+
+`STORAGE_CSV_AUTO_EXPORT=true` regenerates the combined `detections.csv` every
+60 seconds; `STORAGE_EXPORT_ON_SHUTDOWN=true` regenerates it once during a
+graceful engine stop. `inbound_events.csv` is written only by `--full` or the
+inbound CLI.
+
+---
+
+## 6. Configuration
+
+All values are read once at start-up by `runtime/storage_config.py`:
+
+| Variable | Default | Validation |
+|---|---|---|
+| `STORAGE_BACKEND` | `sqlite` | `sqlite` or `none` |
+| `STORAGE_DB_PATH` | `{data_dir}/industrial_vision.db` | non-empty |
+| `STORAGE_EVIDENCE_ROOT` | `{data_dir}/events` | non-empty |
+| `STORAGE_EXPORT_ROOT` | `{data_dir}/exports` | non-empty |
+| `STORAGE_IMAGE_FORMAT` | `jpg` | `jpg`/`jpeg`/`png` |
+| `STORAGE_IMAGE_QUALITY` | `90` | 1–100 |
+| `STORAGE_DETECTIONS_POLICY` | `all` | `all`/`events_only`/`off` |
+| `STORAGE_DETECTION_IMAGE_MODE` | `first` | `first`/`best`/`interval`/`all` |
+| `STORAGE_DETECTION_LAYOUT` | `class_first` | `class_first` only |
+| `STORAGE_SAVE_DETECTION_CROPS` | `true` | boolean |
+| `STORAGE_SAVE_ANNOTATED_FRAMES` | `false` | boolean |
+| `STORAGE_CAPTURE_INTERVAL_S` | `2` | > 0 |
+| `STORAGE_MAX_IMAGES_PER_TRACK` | `100` | ≥ 1 |
+| `STORAGE_CSV_AUTO_EXPORT` | `false` | boolean |
+| `STORAGE_EXPORT_ON_SHUTDOWN` | `true` | boolean |
+| `STORAGE_MIN_FREE_GB` | `5` | ≥ 0 (`0` disables the guard) |
+
+Unknown values raise `StorageConfigError` naming the variable; values are never
+echoed. See `docs/CONFIG.md` and `.env.example`.
+
+---
+
+## 7. Validation
+
+### 7.1 Automated
+
+```bash
+.venv/bin/python -m pytest -q
+.venv/bin/ruff check src tests
+.venv/bin/ruff format --check src tests
+.venv/bin/mypy src
+.venv/bin/lint-imports
+```
+
+Storage-specific coverage:
+
+- `tests/test_storage_evidence.py` — staged writes, failures, sweeper;
+- `tests/test_storage_evidence_class_paths.py` — class directory semantics;
+- `tests/test_storage_detections.py` — rows, runs, records;
+- `tests/test_storage_schema.py` — v1 → v2 in-place migration;
+- `tests/test_detection_storage.py` — worker, policies, modes, clamping,
+  failed writes, two-class engine integration with real folders, rows and CSVs;
+- `tests/test_storage_datasets.py` — idempotency, quoting, formula guard,
+  missing-file handling;
+- `tests/test_storage_cli.py` — combined export, optional `--full` audit CSVs and health exit codes;
+- `tests/test_storage_config.py` — defaults and invalid values.
+
+### 7.2 Manual dataset run
+
+Use a short clip and the fake backend so no model download is needed:
+
+```dotenv
+DETECTION_MODEL=vehicle_fake
+STORAGE_DETECTIONS_POLICY=all
+STORAGE_DETECTION_IMAGE_MODE=all
+STORAGE_MAX_IMAGES_PER_TRACK=5
+STORAGE_EXPORT_ON_SHUTDOWN=true
+```
+
+Run the app, then stop it gracefully:
+
+```bash
+./start.sh
+./stop.sh
+```
+
+Expected:
+
+```bash
+find data/events/detections -maxdepth 1 -mindepth 1 -type d
+# data/events/detections/cars
+# data/events/detections/trucks
+
+ingrav-storage health
+# "ok": true, "missing_files": {"count": 0}
+
+ingrav-storage export
+# detections.csv: N row(s)
+```
+
+All detection images for one vehicle type sit directly in its plural class
+folder, and one `data/events/detections/detections.csv` lists every detection.
+Run `ingrav-storage export` twice; the file must be byte-identical. Open it and
+confirm every `evidence_status=stored` row has a non-empty `evidence_path` and
+`evidence_file_exists=yes`.
+
+### 7.3 Failure checks
+
+- Point `STORAGE_EVIDENCE_ROOT` at a file (not a directory): detections still
+  reach the database, evidence rows become `failed`, and the app keeps
+  serving previews.
+- Set `STORAGE_MIN_FREE_GB` above the free space: new evidence rows become
+  `failed` with a clear error and are never marked `stored`.
+- Set `STORAGE_DETECTIONS_POLICY=events_only`: no detection rows or crops are
+  created while no record link exists (the default `all` does persist them).
+- Set `STORAGE_DETECTIONS_POLICY=off`: nothing is written.
+
+---
+
+## 8. Current limitations
+
+- Zone events do not yet create/link `inbound_visit` records; `events_only`
+  persistence needs that integration, while the default `all` stores
+  unassigned detections.
+- Retention, purge, backup/restore API, outbox delivery and manifest
+  verification CLI are not implemented.
+- `best` sharpness uses variance of Laplacian; it is a relative ranking within
+  one track, not a quality guarantee.
+- CSV row ordering is deterministic per table scan but not a stable public
+  contract across schema changes.
+- OpenCV is the only encoded-image backend; PNG is supported through the same
+  codec.

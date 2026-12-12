@@ -15,7 +15,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, cast
 
-from ingrav.apps.evidence import EvidenceStore
 from ingrav.capabilities.tracking.iou import IouTracker, TrackedDetection
 from ingrav.contracts.types import PRect
 from ingrav.foundation.detection.backends import DetectionBackend, canonical_class
@@ -125,7 +124,6 @@ class LiveDetectionWorker:
         imgsz_min: int = 320,
         imgsz_max: int = 960,
         tracker: IouTracker | None = None,
-        evidence_store: EvidenceStore | None = None,
         result_callback: Callable[[str, FramePacket, tuple[TrackedDetection, ...]], None]
         | None = None,
     ) -> None:
@@ -140,7 +138,6 @@ class LiveDetectionWorker:
         self._imgsz_min = imgsz_min
         self._imgsz_max = imgsz_max
         self._tracker = tracker or IouTracker()
-        self._evidence_store = evidence_store
         self._result_callback = result_callback
         self._state_lock = threading.Lock()
         self._state = LiveDetectionState(
@@ -357,14 +354,6 @@ class LiveDetectionWorker:
             current_monitor = self._monitor_config()
             filtered = filter_detections(result.detections, current_monitor)
             tracked = self._tracker.update(filtered, now_s=time.monotonic())
-            if self._evidence_store is not None:
-                for tracked_item in tracked:
-                    self._evidence_store.capture(
-                        self._camera_id,
-                        tracked_item,
-                        packet.frame,
-                        seq=packet.seq,
-                    )
             self._last_error = None
             self._publish(
                 status="running",

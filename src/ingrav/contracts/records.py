@@ -48,6 +48,8 @@ class EvidenceFile:
     captured_at: datetime | None = None
     created_at: datetime | None = None
     error: str | None = None
+    detection_id: int | None = None
+    class_name: str | None = None
     meta: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:

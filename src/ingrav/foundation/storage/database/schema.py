@@ -158,6 +158,26 @@ CORE_MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        2,
+        "extend_detection_and_evidence_metadata",
+        (
+            "ALTER TABLE detections ADD COLUMN track_id INTEGER",
+            "ALTER TABLE detections ADD COLUMN original_class_name TEXT",
+            "ALTER TABLE detections ADD COLUMN model_id TEXT",
+            "ALTER TABLE detections ADD COLUMN model_version TEXT",
+            "ALTER TABLE detections ADD COLUMN backend TEXT",
+            "ALTER TABLE detections ADD COLUMN evidence_id TEXT",
+            "ALTER TABLE detections ADD COLUMN evidence_path TEXT",
+            "ALTER TABLE detections ADD COLUMN evidence_status TEXT",
+            "ALTER TABLE evidence_files ADD COLUMN detection_id INTEGER",
+            "ALTER TABLE evidence_files ADD COLUMN class_name TEXT",
+            "CREATE INDEX IF NOT EXISTS idx_detections_camera_time ON detections(camera_id, id)",
+            "CREATE INDEX IF NOT EXISTS idx_detections_class ON detections(class_name, id)",
+            "CREATE INDEX IF NOT EXISTS idx_evidence_detection "
+            "ON evidence_files(detection_id, status)",
+        ),
+    ),
 )
 
 PLATE_MIGRATIONS: tuple[Migration, ...] = (

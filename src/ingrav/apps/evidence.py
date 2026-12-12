@@ -1,9 +1,10 @@
-"""Evidence capture: persist detected frames for operator review.
+"""Deprecated legacy evidence store.
 
-When the live worker accepts a tracked detection it writes the detected
-region (crop) of the current frame to disk, so the operator can audit what the
-backend actually saw.  The store is fail-soft: a write problem is logged and
-returned as ``None`` and never interrupts detection.
+The live pipeline no longer writes detection crops to ``data/detectedstuff/``.
+Detection evidence is routed through Module 03 (``DetectionRecorder`` →
+``EvidenceWriter`` → ``data/events/detections/{class}/...``).  This class stays
+only for external callers that still import the old API; do not add new call
+sites.
 """
 
 from __future__ import annotations
