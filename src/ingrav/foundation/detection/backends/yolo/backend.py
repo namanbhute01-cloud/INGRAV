@@ -38,10 +38,12 @@ class YoloBackend(DetectionBackend):
 
     def __init__(
         self,
-        model_path: str | Path = "yolo26n.pt",
+        model_path: str | Path = "models/weights/vehicle_yolo26n.pt",
         *,
         classes: tuple[str, ...] = ("truck", "bus", "car"),
         conf: float = 0.35,
+        iou: float = 0.50,
+        max_det: int = 300,
         imgsz: int = 640,
         device: str = "auto",
     ) -> None:
@@ -49,16 +51,23 @@ class YoloBackend(DetectionBackend):
             raise ValueError("at least one class name is required")
         if not 0.0 < conf <= 1.0:
             raise ValueError("conf must be in (0, 1]")
+        if not 0.0 < iou <= 1.0:
+            raise ValueError("iou must be in (0, 1]")
+        if not 0 < max_det <= 10_000:
+            raise ValueError("max_det must be in [1, 10000]")
         if imgsz <= 0 or imgsz % 32:
             raise ValueError("imgsz must be a positive multiple of 32")
         self._model_path = str(model_path)
         self._classes = tuple(name.strip().lower() for name in classes)
         self._conf = conf
+        self._iou = iou
+        self._max_det = max_det
         self._imgsz = imgsz
         self._device = device
         self._model: Any | None = None
         self._class_ids: dict[int, str] = {}
         self._package_version = "unknown"
+        self._model_task: str | None = None
 
     @property
     def loaded(self) -> bool:
@@ -73,7 +82,10 @@ class YoloBackend(DetectionBackend):
             classes=self._classes,
             extra={
                 "ultralytics": self._package_version,
+                "task": self._model_task,
                 "conf": self._conf,
+                "iou": self._iou,
+                "max_det": self._max_det,
                 "imgsz": self._imgsz,
                 "resolved_class_ids": dict(self._class_ids),
             },
@@ -95,15 +107,28 @@ class YoloBackend(DetectionBackend):
             model = YOLO(self._model_path)
         except Exception as exc:
             raise BackendError(f"cannot load YOLO model {self._model_path}: {exc}") from exc
+        task = getattr(model, "task", None)
+        self._model_task = str(task) if task is not None else None
+        if self._model_task is not None and self._model_task != "detect":
+            raise BackendError(
+                f"YOLO model {self._model_path} has task {self._model_task!r}; "
+                "the vehicle detector requires task 'detect'"
+            )
         names = _normalise_names(getattr(model, "names", {}))
         self._class_ids = self._resolve_class_ids(names)
         self._model = model
         LOGGER.info(
-            "YOLO loaded: model=%s version=%s classes=%s device=%s",
+            "YOLO loaded: model=%s version=%s task=%s classes=%s device=%s "
+            "conf=%.3f iou=%.3f max_det=%d imgsz=%d",
             self._model_path,
             self._package_version,
+            self._model_task,
             self._class_ids,
             self._device,
+            self._conf,
+            self._iou,
+            self._max_det,
+            self._imgsz,
         )
 
     def _resolve_class_ids(self, names: dict[int, str]) -> dict[int, str]:
@@ -135,6 +160,8 @@ class YoloBackend(DetectionBackend):
                 source=image_bgr,
                 imgsz=size,
                 conf=self._conf,
+                iou=self._iou,
+                max_det=self._max_det,
                 classes=sorted(self._class_ids),
                 device=device,
                 verbose=False,

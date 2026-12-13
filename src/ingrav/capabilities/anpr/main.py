@@ -8,6 +8,7 @@ Examples::
     python -m ingrav.capabilities.anpr.main run --source clip.mp4 --roi 0.1,0.2,0.7,0.6 --out /tmp/anpr
     python -m ingrav.capabilities.anpr.main benchmark --crops crops/ --labels labels.csv \\
         --ocr fast_plate_ocr --ocr rapidocr --json report.json --markdown report.md
+    python -m ingrav.capabilities.anpr.main plates --db data/industrial_vision.db --format table
     python -m ingrav.capabilities.anpr.main export --db data/industrial_vision.db --format csv
 
 ``run`` uses one pseudo vehicle covering the operator ROI until the application
@@ -60,7 +61,11 @@ from ingrav.capabilities.anpr.preprocess.plate import (
     preprocess_plate,
 )
 from ingrav.capabilities.anpr.quality.gate import QualityThresholds, gate_crop
-from ingrav.capabilities.anpr.registry.export import export_plate_records
+from ingrav.capabilities.anpr.registry.export import (
+    export_plate_records,
+    export_rows,
+    list_plate_rows,
+)
 from ingrav.capabilities.anpr.scheduler import SchedulePolicy
 from ingrav.capabilities.anpr.search.region import SearchPolicy, clip_region_box, search_region
 from ingrav.capabilities.anpr.service import AnprService
@@ -734,6 +739,70 @@ def _cmd_benchmark(args: argparse.Namespace) -> int:
     return 0
 
 
+def _as_utc_iso(value: str | None, flag: str) -> str | None:
+    if value is None:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"{flag} must be an ISO-8601 timestamp: {value}") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"{flag} must include a timezone offset")
+    return parsed.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _cmd_plates(args: argparse.Namespace) -> int:
+    rows, next_cursor = list_plate_rows(
+        args.db,
+        statuses=tuple(args.status or ()),
+        text_query=args.text,
+        camera_id=args.camera,
+        from_ts=_as_utc_iso(args.since, "--since"),
+        to_ts=_as_utc_iso(args.until, "--until"),
+        limit=args.limit,
+        before_plate_id=args.before,
+    )
+    if args.format == "json":
+        print(
+            json.dumps(
+                {
+                    "module": "ingrav.capabilities.anpr",
+                    "database": str(Path(args.db).expanduser()),
+                    "plates": rows,
+                    "next_before_plate_id": next_cursor,
+                },
+                indent=2,
+            )
+        )
+        return 0
+    if args.format == "csv":
+        print(export_rows(rows, fmt="csv"), end="")
+        return 0
+    if not rows:
+        print("no plates")
+        return 0
+    columns = (
+        ("plate_id", "ID"),
+        ("text_final", "PLATE"),
+        ("camera_id", "CAMERA"),
+        ("status", "STATUS"),
+        ("confidence", "CONF"),
+        ("sightings", "SEEN"),
+        ("first_seen", "FIRST SEEN"),
+        ("vehicle_class", "VEHICLE"),
+    )
+    widths = {
+        key: max(len(label), *(len(str(row.get(key) or "")) for row in rows))
+        for key, label in columns
+    }
+    print("  ".join(label.ljust(widths[key]) for key, label in columns))
+    for row in rows:
+        print("  ".join(str(row.get(key) or "").ljust(widths[key]) for key, _ in columns))
+    if next_cursor is not None:
+        print(f"next page: --before {next_cursor}")
+    return 0
+
+
 def _cmd_export(args: argparse.Namespace) -> int:
     text = export_plate_records(args.db, fmt=args.format)
     if args.out:
@@ -842,13 +911,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="vertical-band A/B for detector cases",
     )
     bench.add_argument("--vertical-band", default=None, help="band low,high (default 0.3,1.0)")
-    bench.add_argument("--min-width-px", type=int, default=80, help="legible width gate")
+    bench.add_argument("--min-width-px", type=int, default=64, help="legible width gate")
     bench.add_argument("--iou", type=float, default=0.5, help="detection match IoU threshold")
     bench.add_argument("--json", default=None, help="write the full JSON report")
     bench.add_argument("--markdown", default=None, help="write the Markdown report")
     bench.add_argument("--quiet", action="store_true", help="do not print the report")
     bench.add_argument("--strict", action="store_true", help="non-zero exit on load failure")
     bench.set_defaults(func=_cmd_benchmark)
+
+    plates = sub.add_parser("plates", help="list plate_records with filters and paging")
+    plates.add_argument("--db", default="data/industrial_vision.db", help="SQLite database path")
+    plates.add_argument(
+        "--status",
+        action="append",
+        choices=("confirmed", "provisional", "unreadable", "manual"),
+        default=None,
+        help="filter by status (repeatable)",
+    )
+    plates.add_argument("--camera", default=None, help="filter by camera id")
+    plates.add_argument("--text", default=None, help="prefix search on the final plate text")
+    plates.add_argument("--since", default=None, help="include plates last seen at/after ISO time")
+    plates.add_argument(
+        "--until", default=None, help="include plates first seen at/before ISO time"
+    )
+    plates.add_argument("--limit", type=int, default=50, help="page size (1..500)")
+    plates.add_argument("--before", type=int, default=None, help="cursor: plate_id < value")
+    plates.add_argument("--format", choices=("table", "json", "csv"), default="table")
+    plates.set_defaults(func=_cmd_plates)
 
     export = sub.add_parser("export", help="export plate_records as CSV or JSONL")
     export.add_argument("--db", default="data/industrial_vision.db", help="SQLite database path")

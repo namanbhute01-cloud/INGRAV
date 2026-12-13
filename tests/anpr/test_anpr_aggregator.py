@@ -82,14 +82,17 @@ def test_no_observation_track_still_finalises_unreadable() -> None:
         aggregator.finalise(8)
 
 
-def test_invalid_format_is_unreadable_on_exit() -> None:
+def test_unknown_format_text_is_preserved_as_provisional() -> None:
+    # The format classifier is India-specific.  A clearly read foreign plate
+    # must stay visible for the operator instead of being thrown away.
     aggregator = _aggregator(min_frames=1, min_weight=0.0)
-    aggregator.add(observation("HELLO", ocr_conf=1.0))
+    aggregator.add(observation("WD9123A", ocr_conf=0.99))
     assert aggregator.live_reading(1).status is PlateStatus.PROVISIONAL  # type: ignore[union-attr]
     final = aggregator.finalise(1)
-    assert final.status is PlateStatus.UNREADABLE
-    assert final.text_final is None
+    assert final.status is PlateStatus.PROVISIONAL
+    assert final.text_final == "WD9123A"
     assert final.valid_format == "none"
+    assert final.confidence == pytest.approx(0.99)
 
 
 def test_early_stop_after_confirmed_extra_budget() -> None:

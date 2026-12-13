@@ -1,6 +1,6 @@
 # INGRAV — Repository Map (current)
 
-**Updated:** 2026-12-12 · **Branch:** `main`
+**Updated:** 2026-12-13 · **Branch:** `main`
 **Scope:** the `src/ingrav` namespace after the platform restructuring and the
 live-detection → Module 03 storage integration.
 
@@ -56,7 +56,7 @@ Shared services: `config/` (`settings`, `sources`, `validate`), `pipeline/`
   `preprocess/` (`region`, `resize`), `postprocess/` (`classmap`,
   `filters`, `coords`), `backends/` (`base`, `fake`, `registry`,
   `yolo/`, `mirage/`), `evaluation/` (`metrics`, `benchmark`, `report`,
-  `runner`), `regions/` (`config`, `editor`) and `visualization/`.
+  `dataset`, `native`, `vehicle_eval`, `runner`), `regions/` (`config`, `editor`) and `visualization/`.
 - `storage/`: `manager.py`, `ports.py`, `ids.py`, `audit.py`, `retention.py`,
   `backup.py`, `roi_store.py`, `codec.py`,
   `database/` (SQLite helpers, schema v1+v2, namespaced migrations,
@@ -97,6 +97,20 @@ Shared services: `config/` (`settings`, `sources`, `validate`), `pipeline/`
 
 ---
 
+## 2.8 Top-level operational folders
+
+- `datasets/vehicle_detection_v1/` — empty vehicle detection dataset
+  skeleton (grouped train/val/test images and labels, `dataset.yaml`,
+  `dataset_manifest.json`, `annotation_guidelines.md`). Accuracy is
+  `NOT EVALUATED` until owner-labelled footage is supplied.
+- `tools/validate_dataset.py` — read-only dataset validator (decode, label,
+  bounds, class, orphan, duplicate and split-leakage checks).
+- `docs/reports/detection_rebaseline_initial_audit.md` — initial rebaseline
+  audit with verified model, storage and configuration facts.
+- `data/archive/` — intentionally absent; the one explicit detection reset
+  archive under `data/archive/detection_reset_20261213T113405Z/` was removed
+  on 2026-12-13 on explicit request.
+
 ## 3. Live detection storage path
 
 ```
@@ -122,7 +136,7 @@ audit CSVs (`evidence_index.csv`, `model_runs.csv`, `inbound_events.csv`).
 
 ## 4. Quality gates
 
-`pytest` (753 passed, 8 skipped as of 2026-12-12),
+`pytest` (full suite, no fixed expected count),
 `ruff check src tests tools`,
 `ruff format --check src tests tools`,
 `mypy src`,

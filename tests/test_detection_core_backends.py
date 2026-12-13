@@ -57,10 +57,71 @@ def test_yolo_constructor_validation() -> None:
     with pytest.raises(ValueError):
         YoloBackend(conf=0.0)
     with pytest.raises(ValueError):
+        YoloBackend(iou=0.0)
+    with pytest.raises(ValueError):
+        YoloBackend(iou=1.5)
+    with pytest.raises(ValueError):
+        YoloBackend(max_det=0)
+    with pytest.raises(ValueError):
         YoloBackend(imgsz=650)
     backend = YoloBackend()
     assert backend.name == "yolo"
     assert backend.info.classes == ("truck", "bus", "car")
+    assert backend.info.extra["iou"] == pytest.approx(0.50)
+    assert backend.info.extra["max_det"] == 300
+
+
+class _StubTensor:
+    def __init__(self, value: object) -> None:
+        self._value = np.asarray(value)
+
+    def cpu(self) -> _StubTensor:
+        return self
+
+    def numpy(self) -> np.ndarray:
+        return self._value
+
+
+class _StubBoxes:
+    def __init__(self) -> None:
+        self.xyxy = _StubTensor([[10.0, 20.0, 110.0, 120.0]])
+        self.conf = _StubTensor([0.91])
+        self.cls = _StubTensor([2])
+        self._len = 1
+
+    def __len__(self) -> int:
+        return self._len
+
+
+class _StubResult:
+    boxes = _StubBoxes()
+
+
+class _StubModel:
+    def __init__(self) -> None:
+        self.kwargs: dict[str, object] = {}
+
+    def predict(self, **kwargs: object) -> list[_StubResult]:
+        self.kwargs = kwargs
+        return [_StubResult()]
+
+
+def test_yolo_predict_forwards_nms_and_class_arguments() -> None:
+    backend = YoloBackend(classes=("car", "truck"), conf=0.2, iou=0.4, max_det=17)
+    model = _StubModel()
+    backend._model = model  # deterministic stub instead of loading torch
+    backend._class_ids = {2: "car", 7: "truck"}
+
+    frame = _truck_like_frame()
+    detections = backend.detect(frame)
+
+    assert model.kwargs["iou"] == pytest.approx(0.4)
+    assert model.kwargs["max_det"] == 17
+    assert model.kwargs["conf"] == pytest.approx(0.2)
+    assert model.kwargs["classes"] == [2, 7]
+    assert len(detections) == 1
+    assert detections[0].class_name == "car"
+    assert detections[0].raw_name == "car"
 
 
 def test_mirage_constructor_validation() -> None:
@@ -87,9 +148,9 @@ def test_canonical_class_aliases() -> None:
 
 @pytest.mark.slow
 def test_yolo_real_inference_on_crop() -> None:
-    weights = Path("yolo26n.pt")
+    weights = Path("models/weights/vehicle_yolo26n.pt")
     if not weights.is_file():
-        pytest.skip("yolo26n.pt is not present")
+        pytest.skip("models/weights/vehicle_yolo26n.pt is not present")
     backend = YoloBackend(weights, classes=("truck", "bus", "car"), conf=0.05)
     pipeline = DetectionPipeline(backend, PipelineConfig(roi=ROIConfig()))
     frame = _truck_like_frame()

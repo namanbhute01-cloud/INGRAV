@@ -1104,6 +1104,8 @@ def _build_backend(camera: CameraConfig) -> DetectionBackend:
         model=detector.model,
         classes=tuple(detector.classes),
         conf=detector.conf,
+        iou=detector.iou,
+        max_det=detector.max_det,
         imgsz=detector.imgsz_max,
         device=detector.device,
     )

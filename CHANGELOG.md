@@ -5,6 +5,56 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added — detection rebaseline (2026-12-13)
+- One canonical YOLO checkpoint at `models/weights/vehicle_yolo26n.pt`
+  (SHA-256 `9b09cc8b…ad4fef`), registry/manifest paths, task, checksum,
+  thresholds and `max_det` reconciled. The entry remains `candidate`.
+- `detection_cli classes` reports the checkpoint's real names and resolved
+  class ids; `check` reports weight presence, SHA-256, expected match, task,
+  selection status, confidence, NMS IoU, `max_det` and device.
+- `datasets/vehicle_detection_v1/` skeleton with grouped `train/val/test`
+  images and labels, `dataset.yaml`, `dataset_manifest.json` and annotation
+  guidelines; the skeleton files are tracked, while real footage stays
+  git-ignored. It is empty and its accuracy is `NOT EVALUATED`.
+- `tools/validate_dataset.py` and `detection_cli dataset-check` validate
+  decoded images, labels, normalised boxes, class ids, orphans, exact/near
+  duplicates and recording/session/visit split leakage without writing.
+- `detection_cli evaluate` runs the exact INGRAV crop→infer→map pipeline on a
+  labelled split and writes per-class precision/recall/F1/mIoU, false
+  positives/negatives, wrong-class matches, scenario metrics and a separate
+  truck-versus-bus confusion table.
+- `detection_cli native-validate` runs Ultralytics `YOLO.val` and refuses a
+  checkpoint whose classes do not match `dataset.yaml`.
+- `ingrav-storage reset-detections` provides a dry-run default plus
+  `--apply --confirm DETECTION_RESET`: timestamped archive, online SQLite
+  backup with integrity/row-count verification, transaction, file
+  copy/verification, storage-health check and `manifest.json`. Only unlinked
+  detection rows and `detection` evidence are eligible; records, record-owned
+  evidence, ANPR crops, ROI/camera settings, samples and weights are preserved.
+- Shared `storage_health()` behind `ingrav-storage health`.
+- `anpr-core plates` lists the plate registry with status, camera, text,
+  time, limit and cursor filters in table/JSON/CSV form, read-only.
+- Tests for dataset validation/evaluation, native validation packaging,
+  registry task/IoU/`max_det` wiring, YOLO NMS arguments and the safe reset.
+
+### Changed — detection rebaseline (2026-12-13)
+- YOLO inference now passes the registry's real `conf`, NMS `iou`, `imgsz`,
+  device, class ids and `max_det` into `model.predict()`; non-`detect` tasks
+  are rejected at load. Unknown model names remain `unknown`; the original
+  class name is stored separately.
+- The ANPR provisional legibility gate is 64×16 px after the 77×22 px owner
+  crop read `WI445FP` at `0.9989`; it remains a KPI to recalibrate, not an
+  accuracy claim. Unknown-format text (for example a foreign plate) is kept
+  as `provisional` instead of being discarded as unreadable; only empty OCR is
+  unreadable.
+- The old unlinked detection output was cleared once with the safe reset and
+  archived under `data/archive/detection_reset_20261213T113405Z/`; storage
+  health is `ok: true`. On 2026-12-13 the operator explicitly requested
+  removal of the reset archive, `data/events/_unassigned/` (41 files) and
+  `data/detectedstuff/` (4,471 files); they were deleted.
+- Documentation: new detection rebaseline audit, dataset/evaluation commands,
+  ANPR listing and quality notes, D-041 decision.
+
 ### Added — live detection storage (2026-12-12)
 - Live accepted detections now persist through Module 03 instead of the
   legacy `data/detectedstuff/` writer: detection rows, model-run provenance

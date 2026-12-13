@@ -28,7 +28,7 @@ def test_shipped_config_loads_with_safe_defaults() -> None:
     assert config.detector.imgsz_min == 320
     assert config.detector.imgsz_max == 640
     assert config.ocr.backend == "fast_plate_ocr"
-    assert config.quality.min_width_px == 80
+    assert config.quality.min_width_px == 64
     assert config.quality.aspect == (1.5, 6.5)
     assert config.schedule.max_ocr_per_track == 15
     assert config.consensus.min_frames == 3

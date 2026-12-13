@@ -32,8 +32,11 @@ anpr:
     vertical_band: null      # optional prior [0.3, 1.0]; off until validated
 
   quality:
-    min_width_px: 80         # camera/ROI-placement KPI; validate on your footage
-    min_height_px: 18
+    # Provisional: the one verified owner sample reads correctly at 77x22 px,
+    # so an 80 px gate would wrongly skip a legible plate.  Recalibrate on
+    # labelled footage; this is a legibility KPI, not an accuracy claim.
+    min_width_px: 64
+    min_height_px: 16
     min_sharpness: 40.0      # Laplacian variance, calibrate on your cameras
     brightness: [40.0, 220.0]
     aspect: [1.5, 6.5]       # two-line ~2:1, single-line ~4-5:1

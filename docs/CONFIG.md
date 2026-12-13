@@ -245,7 +245,7 @@ anpr:
   detector: { backend: fast_alpr, conf: 0.30, imgsz_min: 320, imgsz_max: 640 }
   ocr:      { backend: fast_plate_ocr, variant: null, min_conf: 0.30 }
   search:   { vehicle_pad_pct: 0.05, vertical_band: null }
-  quality:  { min_width_px: 80, min_height_px: 18, min_sharpness: 40,
+  quality:  { min_width_px: 64, min_height_px: 16, min_sharpness: 40,
               brightness: [40, 220], aspect: [1.5, 6.5] }
   schedule: { detect_every_n_samples: 1, ocr_min_interval_s: 0.30,
               max_ocr_per_track: 15, stop_after_confirmed_extra: 2 }

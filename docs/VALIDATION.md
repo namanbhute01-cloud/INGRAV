@@ -273,7 +273,7 @@ Set `DETECTION_MODEL=vehicle_fake`, `STORAGE_DETECTIONS_POLICY=all`,
 
 - `data/events/detections/cars/...` and `.../trucks/...` contain non-empty
   JPEGs directly in the class folder;
-- no new files appear under `data/detectedstuff/`;
+- `data/detectedstuff/` was removed on 2026-12-13 on explicit request; no new files are written there;
 - `ingrav-storage health` reports `"ok": true` and
   `"missing_files": {"count": 0}`;
 - `ingrav-storage export` writes

@@ -172,11 +172,13 @@ class DetectorConfig(BaseModel):
         default="none",
         description="Live detection backend; config/cameras.yaml defaults to Mirage",
     )
-    model: str = Field(default="models/yolo26n.pt", min_length=1)
+    model: str = Field(default="models/weights/vehicle_yolo26n.pt", min_length=1)
     device: str = Field(default="auto", min_length=1)
     tracker_cfg: str = Field(default="config/bytetrack_v01.yaml", min_length=1)
     classes: list[str] = Field(default_factory=lambda: ["truck"], min_length=1)
     conf: float = Field(default=0.35, gt=0.0, lt=1.0)
+    iou: float = Field(default=0.50, gt=0.0, le=1.0)
+    max_det: int = Field(default=300, ge=1, le=10_000)
     imgsz_min: int = Field(default=320, ge=32)
     imgsz_max: int = Field(default=960, ge=32)
 
@@ -270,14 +272,33 @@ class CameraConfig(BaseModel):
     events: EventsConfig = Field(default_factory=EventsConfig)
     default_roi: ROIConfig
     plate: PlateConfig = Field(default_factory=PlateConfig)
+    role: str | None = Field(default=None, description="Semantic role of this camera (e.g. gate_entry, side_view, rear_view, weighbridge)")
+    enabled: bool = Field(default=True, description="Enable/disable this camera")
+    zone: dict | None = Field(default=None, description="Zone configuration {id, direction}")
+    tracking: dict | None = Field(default=None, description="Per-camera tracker override settings")
 
 
 class CamerasConfig(BaseModel):
     """Contents of ``config/cameras.yaml``."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="allow")
 
     cameras: list[CameraConfig] = Field(min_length=1)
+
+    camera_network: dict | None = Field(
+        default=None,
+        description="Camera network topology with transitions between cameras",
+    )
+
+    overlap_groups: list[dict] | None = Field(
+        default=None,
+        description="List of camera overlap groups for spatial association",
+    )
+
+    multicamera: dict | None = Field(
+        default=None,
+        description="Multi-camera association settings",
+    )
 
     @model_validator(mode="after")
     def _unique_ids(self) -> CamerasConfig:
@@ -320,6 +341,8 @@ def _apply_model_selection(cameras: CamerasConfig, config_path: Path) -> Cameras
         return cameras
     env_classes = os.environ.get("DETECTION_CLASSES")
     env_conf = os.environ.get("DETECTION_CONF")
+    env_iou = os.environ.get("DETECTION_IOU")
+    env_max_det = os.environ.get("DETECTION_MAX_DET")
     env_imgsz = os.environ.get("DETECTION_IMGSZ")
     env_device = os.environ.get("DETECTION_DEVICE")
     updated: list[CameraConfig] = []
@@ -337,6 +360,18 @@ def _apply_model_selection(cameras: CamerasConfig, config_path: Path) -> Cameras
             conf = entry.conf
         else:
             conf = detector.conf
+        if env_iou is not None and env_iou.strip():
+            iou = float(env_iou)
+        elif entry.iou is not None:
+            iou = entry.iou
+        else:
+            iou = detector.iou
+        if env_max_det is not None and env_max_det.strip():
+            max_det = int(env_max_det)
+        elif entry.max_det is not None:
+            max_det = entry.max_det
+        else:
+            max_det = detector.max_det
         imgsz_max = entry.imgsz_max or entry.imgsz or detector.imgsz_max
         imgsz_min = entry.imgsz_min or detector.imgsz_min
         if entry.imgsz is not None and entry.imgsz_max is None and entry.imgsz_min is None:
@@ -359,6 +394,8 @@ def _apply_model_selection(cameras: CamerasConfig, config_path: Path) -> Cameras
                 "model": entry.weights or detector.model,
                 "classes": classes,
                 "conf": conf,
+                "iou": iou,
+                "max_det": max_det,
                 "imgsz_min": imgsz_min,
                 "imgsz_max": imgsz_max,
                 "device": device,

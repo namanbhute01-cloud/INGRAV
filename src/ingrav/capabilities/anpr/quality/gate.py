@@ -23,8 +23,8 @@ REASONS = ("too_small", "blurry", "dark", "bright", "aspect")
 class QualityThresholds:
     """Operator-tunable quality limits."""
 
-    min_width_px: int = 80
-    min_height_px: int = 18
+    min_width_px: int = 64
+    min_height_px: int = 16
     min_sharpness: float = 40.0
     min_brightness: float = 40.0
     max_brightness: float = 220.0
@@ -75,5 +75,5 @@ def gate_crop(
 
 
 def default_thresholds() -> QualityThresholds:
-    """The documented defaults from architecture §9.5."""
+    """The documented defaults (provisional calibration; see config/anpr.yaml)."""
     return QualityThresholds()

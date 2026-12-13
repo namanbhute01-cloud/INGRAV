@@ -452,7 +452,7 @@ def test_engine_persists_detection_provenance_and_evidence(
             detections = store.connection.execute("SELECT * FROM detections").fetchall()
             evidence_rows = store.connection.execute("SELECT * FROM evidence_files").fetchall()
         assert len(runs) == 1
-        assert runs[0]["model_id"] == "models/yolo26n.pt"
+        assert runs[0]["model_id"] == "models/weights/vehicle_yolo26n.pt"
         assert runs[0]["backend"] == "fake"
         assert runs[0]["ended_at"] is not None
         assert len(detections) >= 1

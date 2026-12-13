@@ -16,9 +16,11 @@ BackendName = str
 def create_backend(
     name: BackendName,
     *,
-    model: str | Path = "yolo26n.pt",
+    model: str | Path = "models/weights/vehicle_yolo26n.pt",
     classes: tuple[str, ...] = ("truck", "bus", "car"),
     conf: float | None = None,
+    iou: float = 0.50,
+    max_det: int = 300,
     imgsz: int = 640,
     device: str = "auto",
     mirage_weights: str | None = None,
@@ -37,6 +39,8 @@ def create_backend(
             model_path=model,
             classes=classes,
             conf=0.35 if conf is None else conf,
+            iou=iou,
+            max_det=max_det,
             imgsz=imgsz,
             device=device,
         )

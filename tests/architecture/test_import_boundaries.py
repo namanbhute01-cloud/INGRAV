@@ -163,6 +163,10 @@ def _heavy_import_allowed(relative_path: str) -> bool:
         "ingrav/foundation/detection/regions/editor.py",
         "ingrav/foundation/detection/evaluation/runner.py",
         "ingrav/foundation/detection/evaluation/performance.py",
+        # The evaluation package is an adapter surface: dataset/native/
+        # vehicle_eval decode images or run Ultralytics and must import the
+        # heavy runtimes locally to the module that needs them.
+        "ingrav/foundation/detection/evaluation/",
         "ingrav/foundation/detection/visualization/",
         "ingrav/capabilities/anpr/detect/",
         "ingrav/capabilities/anpr/ocr/",

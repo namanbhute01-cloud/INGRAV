@@ -647,5 +647,42 @@ CSVs to inspect a run. The previous `evidence_index.csv`, `model_runs.csv` and
 `STORAGE_DETECTIONS_POLICY` defaults to `all` so accepted live detections are
 saved even before zone events can link them to an inbound record.
 `events_only` remains available for deployments that only want record-linked
-evidence. Existing `data/events/_unassigned/` and `data/detectedstuff/` files
-are historical and are not moved or deleted automatically.
+evidence.
+
+On 2026-12-13 the operator explicitly requested removal of the legacy
+`data/events/_unassigned/` (41 files) and `data/detectedstuff/` (4,471
+files) and of the reset archive under `data/archive/`. They were deleted;
+records, record-owned evidence, ROI/camera settings, samples and the model
+registry were preserved.
+
+## D-041 — Detection rebaseline keeps one canonical checkpoint and blocks accuracy claims
+
+**Status:** accepted (2026-12-13)
+
+`vehicle_yolo26n` is the only canonical detection checkpoint at
+`models/weights/vehicle_yolo26n.pt`, pinned by SHA-256
+`9b09cc8b…ad4fef`. The registry remains the single selection source and the
+entry stays `candidate` until a labelled test-split report exists. Inference
+now uses the registry's real `conf`, NMS `iou`, `max_det`, image size and
+device, and rejects a non-`detect` task at load. The checkpoint's real class
+names (`car=2, motorcycle=3, bus=5, truck=7`) are resolved at load; no
+bus↔truck heuristic or invented COCO assumption is allowed.
+
+Old unlinked detection output was cleared once through the explicit
+`reset-detections --apply --confirm DETECTION_RESET` path, after a timestamped
+archive and a verified SQLite backup. Records, record-owned evidence, ANPR
+crop evidence, ROI/camera settings, samples, weights, registry and logs were
+preserved. The clean layout remains the D-040 plural-class folders plus one
+`detections.csv`.
+
+Accuracy work is gated on `datasets/vehicle_detection_v1/`: grouped splits,
+human labels, duplicate/leakage validation, the exact INGRAV pipeline
+evaluation and native Ultralytics validation. Until that exists, every report
+says `NOT EVALUATED`; synthetic clips are plumbing fixtures only.
+
+ANPR stays disabled by default and unmeasured. Its provisional legibility gate
+was lowered from 80×18 to 64×16 px after a 77×22 px owner crop read
+`WI445FP` at `0.9989`. Because the format classifier is India-specific, a
+clearly read unknown-format plate is retained as `provisional` with the
+observed text rather than being discarded as unreadable. The read-only
+`anpr-core plates` command lists the registry with filters.

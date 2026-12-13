@@ -49,9 +49,11 @@ models:
     licence: test-only
   vehicle_big:
     backend: yolo
+    task: detect
     weights: models/yolo/big.pt
     classes: [truck]
-    thresholds: {conf: 0.4}
+    thresholds: {conf: 0.4, iou: 0.45}
+    max_det: 120
     input: {imgsz: 960}
     device: cpu
     licence: AGPL-3.0
@@ -65,6 +67,8 @@ def clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "DETECTION_BACKEND",
         "DETECTION_CLASSES",
         "DETECTION_CONF",
+        "DETECTION_IOU",
+        "DETECTION_MAX_DET",
         "DETECTION_IMGSZ",
         "DETECTION_DEVICE",
         "INGRAV_MODEL_REGISTRY",
@@ -87,6 +91,30 @@ def test_shipped_registry_loads_without_weights() -> None:
     assert registry.require("plate_yolo_n").licence
     summary = registry.describe()
     assert summary["models"]["vehicle_yolo26n"]["backend"] == "yolo"
+
+
+def test_shipped_yolo_entry_carries_nms_and_checksum() -> None:
+    entry = ModelRegistry.load(REGISTRY).require("vehicle_yolo26n")
+    assert entry.task == "detect"
+    assert entry.weights == "models/weights/vehicle_yolo26n.pt"
+    assert entry.conf == pytest.approx(0.35)
+    assert entry.iou == pytest.approx(0.50)
+    assert entry.max_det == 300
+    assert entry.sha256 and len(entry.sha256) == 64
+    assert entry.status == "candidate"
+
+
+def test_registry_rejects_invalid_task_iou_and_max_det(tmp_path: Path) -> None:
+    template = "models:\n  broken:\n    backend: yolo\n    weights: w.pt\n    {extra}\n"
+    for extra, match in (
+        ("task: rank", "unsupported task"),
+        ("thresholds: {iou: 1.5}", "invalid iou"),
+        ("max_det: 0", "invalid max_det"),
+    ):
+        path = tmp_path / "registry.yaml"
+        path.write_text(template.format(extra=extra), encoding="utf-8")
+        with pytest.raises(ModelRegistryError, match=match):
+            ModelRegistry.load(path)
 
 
 def test_missing_or_invalid_registry_is_an_error(tmp_path: Path) -> None:
@@ -124,6 +152,8 @@ def test_env_model_id_selects_backend_weights_classes_and_thresholds(
     assert camera.detector.model == "models/yolo/big.pt"
     assert camera.detector.classes == ["truck"]
     assert camera.detector.conf == pytest.approx(0.4)
+    assert camera.detector.iou == pytest.approx(0.45)
+    assert camera.detector.max_det == 120
     assert camera.detector.imgsz_max == 960
     assert camera.detector.imgsz_min == 320
     assert camera.detector.device == "cpu"
@@ -146,11 +176,15 @@ def test_explicit_env_overrides_win_over_registry(
     monkeypatch.setenv("DETECTION_MODEL", "vehicle_big")
     monkeypatch.setenv("DETECTION_CLASSES", "truck,bus")
     monkeypatch.setenv("DETECTION_CONF", "0.55")
+    monkeypatch.setenv("DETECTION_IOU", "0.60")
+    monkeypatch.setenv("DETECTION_MAX_DET", "42")
     monkeypatch.setenv("DETECTION_IMGSZ", "320")
     monkeypatch.setenv("DETECTION_DEVICE", "cuda:0")
     camera = load_cameras_config(config_path).cameras[0]
     assert camera.detector.classes == ["truck", "bus"]
     assert camera.detector.conf == pytest.approx(0.55)
+    assert camera.detector.iou == pytest.approx(0.60)
+    assert camera.detector.max_det == 42
     assert camera.detector.imgsz_max == 320
     assert camera.detector.imgsz_min <= 320
     assert camera.detector.device == "cuda:0"

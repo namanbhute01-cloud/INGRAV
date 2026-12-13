@@ -129,8 +129,9 @@ claim**. Full report:
 
 **Dataset:** one owner still (`data/detectedstuff/CAM_01/bus_10_10603.jpg`,
 ignored by git), 262×323 px, with one supplied plate box `(137, 298, 214, 320)`
-= 77×22 px and **no plate-text label**. The plate is below the 80 px
-legible-width gate. Each case ran once, so p50 and p95 are the same sample.
+= 77×22 px and **no plate-text label**. The plate was below the 80 px gate
+used for this run; the shipped provisional gate is now 64 px after a direct
+read of the same crop. Each case ran once, so p50 and p95 are the same sample.
 
 **Hardware:** Intel Celeron N4500 (2 physical / 2 logical cores), 7.6 GB RAM,
 no GPU, Linux x86_64, Python 3.12.3, OpenCV 5.1.0, NumPy 2.5.4.
@@ -172,9 +173,10 @@ precision estimate; recall is unmeasured because no label carries text.
   the first CLAHE call; a single first-use measurement cannot separate
   initialisation cost from steady-state cost. Re-run with ≥30 crops before
   choosing a default.
-- **The 80 px gate matters.** This owner plate is 77 px wide, below the gate.
-  Even with a text label the pass would be `too_small`; that is a
-  camera/ROI-placement finding, not an OCR result.
+- **The width gate matters.** This owner plate is 77 px wide. A later direct
+  read returned `WI445FP` at `0.9989`, so the shipped gate was lowered to
+  64×16 px provisionally; the 80 px run above still stands as the original
+  camera/ROI-placement finding. Re-measure on labelled footage.
 - **Default detector + OCR: undecided — pending footage.** `config/anpr.yaml`
   stays `enabled: false`. P1.E proves the CLI, labels parser, A/B plumbing,
   renderer, export path and report writer work on real backends.

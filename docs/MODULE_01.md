@@ -15,7 +15,8 @@ module tree maps file-for-file:
 
 ```
 src/detection_core/
-├── main.py                 CLI: check / preview / benchmark / edit-roi
+├── main.py                 CLI: check / classes / preview / benchmark /
+│                                dataset-check / evaluate / native-validate / edit-roi
 ├── env.py                  minimal .env loader shared with the app entrypoint
 ├── pipeline.py             crop → detect → map orchestration
 ├── types.py                ROIConfig, CropResult, Detection, DetectionResult
@@ -202,6 +203,40 @@ python -m detection_core.main benchmark \
   --backend yolo \
   --backend mirage
 ```
+
+### Dataset validation and evaluation
+
+The rebaseline dataset lives at `datasets/vehicle_detection_v1/`. Its classes
+are dataset-local (`car=0, bus=1, truck=2, motorcycle=3`), not COCO ids.
+Images are grouped by recording/session/visit using
+`<group>__<frame>.<ext>`; the validator rejects cross-split duplicate and
+group leakage. It reports `status: empty` and `accuracy: NOT EVALUATED` until
+real labels exist.
+
+```bash
+# Decode, label, bounds, orphan, duplicate and leakage checks (never writes).
+python tools/validate_dataset.py datasets/vehicle_detection_v1
+python -m ingrav.apps.cli.detection_cli dataset-check \
+  --dataset datasets/vehicle_detection_v1
+
+# Exact live pipeline: crop -> infer -> map, then match against labels.
+python -m ingrav.apps.cli.detection_cli evaluate \
+  --dataset datasets/vehicle_detection_v1 \
+  --split val \
+  --out runs/detection/baseline/val
+
+# Native Ultralytics validation.  Refuses a checkpoint whose classes do not
+# match dataset.yaml, so a stock COCO model cannot masquerade as fine-tuned.
+python -m ingrav.apps.cli.detection_cli native-validate \
+  --data datasets/vehicle_detection_v1/dataset.yaml \
+  --split val
+```
+
+`evaluate` writes `report.json`, `report.md`, `predictions.csv` and
+`config_snapshot.yaml`, with per-class precision/recall/F1/mIoU, false
+positives/negatives, wrong-class matches, per-scenario metrics and an explicit
+truck-versus-bus confusion table. Use `--split test` only once, after the split
+is frozen. Do not tune on test.
 
 Draw a ROI locally (requires an OpenCV GUI; the browser editor is the primary
 operator UI):

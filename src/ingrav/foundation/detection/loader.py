@@ -17,6 +17,8 @@ def backend_for_entry(
     *,
     classes: tuple[str, ...] | None = None,
     conf: float | None = None,
+    iou: float | None = None,
+    max_det: int | None = None,
     imgsz: int | None = None,
     device: str | None = None,
     fake_detections: list[Detection] | None = None,
@@ -39,11 +41,15 @@ def backend_for_entry(
     if entry.backend == "fake":
         return create_backend("fake", fake_detections=fake_detections)
     selected = tuple(classes) if classes is not None else entry.classes_or_prompts
+    if entry.iou is None or entry.max_det is None:
+        raise ValueError(f"model {entry.model_id!r} requires iou and max_det for the yolo backend")
     return create_backend(
         entry.backend,
-        model=entry.weights or "yolo26n.pt",
+        model=entry.weights or "models/weights/vehicle_yolo26n.pt",
         classes=selected,
         conf=entry.conf if conf is None else conf,
+        iou=entry.iou,
+        max_det=entry.max_det,
         imgsz=imgsz or entry.imgsz or entry.imgsz_max or 640,
         device=device or entry.device or "auto",
     )

@@ -29,9 +29,12 @@ class ModelEntry:
 
     model_id: str
     backend: str
+    task: str | None = None
     weights: str | None = None
     classes: tuple[str, ...] = ()
     conf: float | None = None
+    iou: float | None = None
+    max_det: int | None = None
     imgsz: int | None = None
     imgsz_min: int | None = None
     imgsz_max: int | None = None
@@ -54,6 +57,12 @@ class ModelEntry:
             )
         if self.conf is not None and not 0.0 < self.conf < 1.0:
             raise ModelRegistryError(f"model {self.model_id!r} has invalid conf")
+        if self.iou is not None and not 0.0 < self.iou < 1.0:
+            raise ModelRegistryError(f"model {self.model_id!r} has invalid iou")
+        if self.max_det is not None and not 0 < self.max_det <= 10_000:
+            raise ModelRegistryError(f"model {self.model_id!r} has invalid max_det")
+        if self.task is not None and self.task not in {"detect", "segment", "classify", "pose"}:
+            raise ModelRegistryError(f"model {self.model_id!r} has unsupported task {self.task!r}")
         for name in ("imgsz", "imgsz_min", "imgsz_max"):
             value = getattr(self, name)
             if value is not None and (value <= 0 or value % 32):
@@ -171,9 +180,12 @@ def _entry(model_id: str, raw: Mapping[str, Any]) -> ModelEntry:
     return ModelEntry(
         model_id=model_id,
         backend=str(raw.get("backend", "")),
+        task=str(raw["task"]) if "task" in raw else None,
         weights=str(weights) if weights is not None else None,
         classes=classes,
         conf=float(thresholds["conf"]) if "conf" in thresholds else None,
+        iou=float(thresholds["iou"]) if "iou" in thresholds else None,
+        max_det=int(raw["max_det"]) if "max_det" in raw else None,
         imgsz=int(input_config["imgsz"]) if "imgsz" in input_config else None,
         imgsz_min=int(input_config["imgsz_min"]) if "imgsz_min" in input_config else None,
         imgsz_max=int(input_config["imgsz_max"]) if "imgsz_max" in input_config else None,

@@ -15,13 +15,15 @@ models:
   - id: vehicle_yolo26n
     role: vehicle_detector
     backend: yolo
-    file: models/yolo26n.pt
-    sha256: null
+    file: models/weights/vehicle_yolo26n.pt
+    sha256: 9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef
     version: "26n"
     licence: "AGPL-3.0 (Ultralytics)"
     source: "https://github.com/ultralytics/assets"
     trained_on: "COCO (Ultralytics YOLO26n)"
-    input: { imgsz_min: 320, imgsz_max: 960 }
+    input: { imgsz: 640, imgsz_min: 320, imgsz_max: 960 }
+    thresholds: { conf: 0.35, iou: 0.50 }
+    max_det: 300
     eval_report: docs/BENCHMARKS.md
     status: candidate
     required: false

@@ -30,7 +30,7 @@ def _write_csv(path: Path, header: list[str], rows: list[list[str]]) -> Path:
 
 def test_parser_exposes_all_p1e_commands() -> None:
     parser = build_parser()
-    for command in ("check", "read", "detect", "run", "benchmark", "export"):
+    for command in ("check", "read", "detect", "run", "benchmark", "plates", "export"):
         assert parser.parse_args([command, *_required_args(command)]).command == command
 
 
@@ -314,6 +314,93 @@ def test_export_csv_and_jsonl_is_read_only(tmp_path: Path, capsys) -> None:
     assert payload["camera_id"] == "CAM_01"
     assert payload["vehicle_class"] == "truck"
     assert database.read_bytes() == before
+
+
+def test_plates_lists_filtered_rows_read_only(tmp_path: Path, capsys) -> None:
+    database = tmp_path / "registry.db"
+    _create_registry_db(database)
+    before = database.read_bytes()
+
+    assert main(["plates", "--db", str(database), "--format", "json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["plates"][0]["text_final"] == "MH12AB1234"
+    assert payload["plates"][0]["camera_id"] == "CAM_01"
+    assert payload["next_before_plate_id"] is None
+    assert database.read_bytes() == before
+
+    assert (
+        main(
+            [
+                "plates",
+                "--db",
+                str(database),
+                "--status",
+                "confirmed",
+                "--camera",
+                "CAM_01",
+                "--text",
+                "MH12",
+                "--since",
+                "2026-01-01T00:00:00+05:30",
+                "--format",
+                "json",
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert len(payload["plates"]) == 1
+
+    assert (
+        main(
+            [
+                "plates",
+                "--db",
+                str(database),
+                "--status",
+                "unreadable",
+                "--format",
+                "json",
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["plates"] == []
+
+    assert main(["plates", "--db", str(database), "--limit", "1", "--format", "json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["next_before_plate_id"] == 1
+
+    assert (
+        main(
+            [
+                "plates",
+                "--db",
+                str(database),
+                "--limit",
+                "1",
+                "--before",
+                "1",
+                "--format",
+                "json",
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["plates"] == []
+
+    assert main(["plates", "--db", str(database)]) == 0
+    assert "MH12AB1234" in capsys.readouterr().out
+    assert database.read_bytes() == before
+
+
+def test_plates_rejects_invalid_filters(tmp_path: Path, capsys) -> None:
+    database = tmp_path / "registry.db"
+    _create_registry_db(database)
+    assert main(["plates", "--db", str(database), "--since", "yesterday"]) == 2
+    assert "ISO-8601" in capsys.readouterr().err
+    assert main(["plates", "--db", str(database), "--limit", "0"]) == 2
+    assert "limit" in capsys.readouterr().err
 
 
 def test_export_missing_database_and_table(tmp_path: Path, capsys) -> None:

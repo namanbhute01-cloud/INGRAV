@@ -120,8 +120,9 @@ lives directly inside one folder:
 - Record-owned evidence keeps
   `{STORAGE_EVIDENCE_ROOT}/records/{record_id}/{role}/{evidence_id}.{ext}`.
   Do not route records through the detection layout.
-- Never write new detection files to `data/detectedstuff/`. The legacy
-  `apps/evidence.py` class exists only for compatibility.
+- `data/detectedstuff/` was removed on 2026-12-13 on explicit request; never
+  write new detection files there. The legacy `apps/evidence.py` class exists
+  only for compatibility.
 
 ### 3.2 Persistence policy
 

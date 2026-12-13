@@ -62,8 +62,8 @@ class SearchConfig(_StrictModel):
 class QualityConfig(_StrictModel):
     """Quality-gate thresholds (architecture §9.5)."""
 
-    min_width_px: int = Field(default=80, ge=1)
-    min_height_px: int = Field(default=18, ge=1)
+    min_width_px: int = Field(default=64, ge=1)
+    min_height_px: int = Field(default=16, ge=1)
     min_sharpness: float = Field(default=40.0, ge=0.0)
     brightness: tuple[float, float] = (40.0, 220.0)
     aspect: tuple[float, float] = (1.5, 6.5)

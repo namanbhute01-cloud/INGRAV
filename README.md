@@ -20,7 +20,7 @@ now persist through Module 03 on a bounded storage worker: detection rows,
 model-run provenance and one clean detection folder under
 `data/events/detections/` (`cars/`, `trucks/`, `buses/` and one combined
 `detections.csv`); the legacy `data/detectedstuff/` writer is no longer on the
-live path. Zone-event-driven record creation and retention
+live path; that folder was removed on 2026-12-13 on explicit request. Zone-event-driven record creation and retention
 jobs remain open. ANPR accuracy
 remains **unmeasured** pending labelled owner footage. No accuracy or speed
 claim is made beyond the benchmarks in
@@ -72,9 +72,7 @@ Stop with `./stop.sh`. Runtime state stays under `data/` (never committed):
 | `data/industrial_vision.db` | records, ROI, monitor and plate-registry tables |
 | `data/events/detections/` | one detection folder: `cars/`, `trucks/`, `buses/` and the combined `detections.csv` |
 | `data/events/records/` | record-owned entry/plate/cargo/weighbridge evidence |
-| `data/exports/` | optional audit CSVs from `ingrav-storage export --full`: `evidence_index`, `model_runs`, `inbound_events` |
 | `data/samples/` | local sample clips |
-| `data/detectedstuff/` | historical legacy crops; no new files are written here |
 | `data/evidence/plates/` | ANPR plate evidence (disabled by default) |
 
 ## Modules 01–03
@@ -223,7 +221,17 @@ python -m ingrav.apps.cli.detection_cli preview --source data/samples/sample.mp4
   --backend yolo --frames 2
 python -m ingrav.apps.cli.detection_cli benchmark --images /path/to/frames \
   --backend yolo --backend mirage --json /tmp/bench.json
+python -m ingrav.apps.cli.detection_cli dataset-check \
+  --dataset datasets/vehicle_detection_v1
+python -m ingrav.apps.cli.detection_cli evaluate \
+  --dataset datasets/vehicle_detection_v1 --split val
+python -m ingrav.apps.cli.detection_cli native-validate \
+  --data datasets/vehicle_detection_v1/dataset.yaml --split val
 ```
+
+`datasets/vehicle_detection_v1/` is an empty skeleton until owner footage is
+labelled; accuracy is **NOT EVALUATED**. Evaluation commands never fabricate
+labels and the test split must stay frozen.
 
 The deprecated `detection-core` script still works.
 

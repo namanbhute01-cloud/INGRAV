@@ -1,0 +1,53 @@
+{
+  "name": "vehicle_detection_v1",
+  "version": 1,
+  "created_at": "2026-12-13",
+  "status": "empty",
+  "accuracy": "NOT EVALUATED",
+  "classes": {
+    "0": "car",
+    "1": "bus",
+    "2": "truck",
+    "3": "motorcycle"
+  },
+  "layout": {
+    "images": ["train", "val", "test"],
+    "labels": ["train", "val", "test"]
+  },
+  "split_policy": "Group by recording/session/vehicle visit. Never split adjacent frames or one visit across train/val/test.",
+  "image_naming": "<recording-or-session-or-visit>__<frame>.<ext>",
+  "split_counts": {
+    "train": 0,
+    "val": 0,
+    "test": 0
+  },
+  "sources": [],
+  "required_scenarios": [
+    "day",
+    "night",
+    "shade",
+    "glare",
+    "front",
+    "side",
+    "rear",
+    "partial occlusion",
+    "distant vehicle",
+    "near vehicle",
+    "truck and bus together",
+    "empty road",
+    "car",
+    "bus",
+    "motorcycle"
+  ],
+  "missing_inputs": [
+    "Representative owner-labelled CCTV footage",
+    "Frame extraction grouped by recording/session/visit",
+    "Human-verified bounding boxes and class labels",
+    "A held-out test split that is untouched during tuning"
+  ],
+  "image_scenarios": {},
+  "notes": [
+    "Synthetic clips are development fixtures only and must never be counted as accuracy evidence.",
+    "Do not promote a model or report mAP until this dataset has real annotations and the test split is evaluated once."
+  ]
+}

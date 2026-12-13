@@ -89,6 +89,10 @@ class PlateOcr(ABC):
 - Consensus is confidence/quality weighted with an optional per-character vote.
   A track moves `provisional → confirmed`; unreadable passes still produce a
   record when the application stores them.
+- Only a recognised Indian shape can auto-confirm. A clearly read plate whose
+  shape the India-only classifier does not know (for example a foreign plate)
+  stays `provisional` with the observed text and `valid_format=none`. It is
+  **not** discarded as unreadable; an empty OCR read is unreadable.
 - Exact re-entry inside the dedupe window may merge into the existing record.
   Near matches (edit distance 1) are **never auto-merged**; they are flagged
   with `possible_duplicate_of` for a human.
@@ -172,7 +176,7 @@ exists. The file has one strict `anpr:` section; unknown keys are errors.
 | `detector` | `fast_alpr`, `conf: 0.30`, `imgsz: 320–640` |
 | `ocr` | `fast_plate_ocr`, `variant: null`, `min_conf: 0.30` |
 | `search` | `vehicle_pad_pct: 0.05`, `vertical_band: null` |
-| `quality` | 80 px wide, 18 px high, sharpness 40, brightness 40–220, aspect 1.5–6.5 |
+| `quality` | 64 px wide, 16 px high, sharpness 40, brightness 40–220, aspect 1.5–6.5 (provisional; re-tune on labelled footage) |
 | `schedule` | detect every sample, OCR ≥0.3 s apart, 15 OCRs/track, +2 after confirm |
 | `consensus` | 3 frames, 0.60 agreement, 1.2 weight, char vote on, buffer 40 |
 | `registry` | 900 s dedupe window, flag edit distance 1 |
@@ -204,6 +208,11 @@ python -m anpr_core.main benchmark --crops crops/ --labels labels.csv \
   --detector fast_alpr --ocr fast_plate_ocr --ocr rapidocr \
   --clahe both --band both --json /tmp/anpr.json --markdown /tmp/anpr.md
 
+# List the plate registry: filters, paging, table/JSON/CSV output
+python -m anpr_core.main plates --db data/industrial_vision.db \
+  --status confirmed --camera CAM_01 --limit 50 --format table
+python -m anpr_core.main plates --db data/industrial_vision.db --format json
+
 # Read-only CSV or JSONL export from the plate registry
 python -m anpr_core.main export --db data/industrial_vision.db --format csv
 ```
@@ -215,9 +224,11 @@ available until later phases. P1.F feeds real `TrackedVehicle` rows from the liv
 application. The command still exercises the real frame → search → detect →
 preprocess → OCR → consensus path end to end.
 
-`export` only reads an existing `plate_records` table and maps
-`best_plate_crop` to the documented `plate_crop_path` column. The same schema
-is used by the application's single-writer registry (P1.F).
+`plates` and `export` only read an existing `plate_records` table; they never
+start the writer thread. `plates` supports status, camera, text-prefix, time,
+page-size and `--before` cursor filters. `export` maps `best_plate_crop` to the
+documented `plate_crop_path` column. The same schema is used by the
+application's single-writer registry (P1.F).
 
 ## Labels CSV
 
@@ -274,8 +285,10 @@ plate-text label:
   supplied box 1/1 (sanity only).
 - Mirage: ≈14.2–14.9 s per frame, not a realtime candidate here.
 - fast-plate-ocr: ≈15 ms per crop; RapidOCR ≈0.42–0.45 s per crop.
-- The supplied plate is 77 px wide, below the 80 px gate: a camera/ROI
-  placement signal, not an OCR failure.
+- The supplied plate is 77 px wide. The original 80 px gate rejected it, so
+  the provisional gate is now 64×16 px; the crop reads `WI445FP` at `0.9989`.
+  This is a legibility setting, not an accuracy claim, and must be re-tuned on
+  labelled owner footage.
 - No exact-match, CER, post-vote accuracy or recall claim is possible.
   **Default detector + OCR: undecided — pending footage.**
 
@@ -295,8 +308,9 @@ plate-text label:
 
 - A-15: fake OCR/detector cases produce a valid JSON/Markdown report, including
   CER, post-vote metrics, `too_small`, failure isolation and report writing.
-- A-16: CLI smoke for `check`, `read`, `detect`, `run`, `benchmark` and
-  `export` with fakes; annotated image, plate JSON/CSV and read-only export.
+- A-16: CLI smoke for `check`, `read`, `detect`, `run`, `benchmark`, `plates`
+  and `export` with fakes; annotated image, plate JSON/CSV, filtered read-only
+  listing and read-only export.
 - A-17: labels parsing (optional columns, negatives, duplicate/unknown fields)
   and accuracy maths including CER and vote groups.
 - A-18: API list/search/filter/paginate, detail, merge/unmerge, CSV/JSONL

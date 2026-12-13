@@ -121,6 +121,17 @@ def test_fake_end_to_end_produces_a_plate_list() -> None:
     assert service.stats.ocr_calls >= 3
 
 
+def test_unknown_format_text_survives_pipeline_and_service() -> None:
+    service = _service(_pipeline(ocr=FakePlateOcr(text="WD9123A")))
+    for index in range(3):
+        service.process(_frame(index), [_vehicle(index)])
+
+    final = service.finalise(1, fallback_ts=BASE_TS + timedelta(seconds=2))
+    assert final.text_final == "WD9123A"
+    assert final.valid_format == "none"
+    assert final.status is PlateStatus.PROVISIONAL
+
+
 def test_unreadable_pass_is_still_recorded() -> None:
     pipeline = _pipeline(detector=FakePlateDetector(empty=True))
     service = _service(pipeline)

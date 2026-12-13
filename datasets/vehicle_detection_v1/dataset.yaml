@@ -1,0 +1,18 @@
+# INGRAV vehicle detection dataset v1.
+#
+# Class ids follow this dataset, not COCO.  The detector's canonical mapping is
+# resolved at load time from the model's real names; never assume COCO ids.
+#
+# Labels use the Ultralytics YOLO detection format:
+#   class_id x_center y_center width height   (all coordinates normalised 0..1)
+
+path: .
+train: images/train
+val: images/val
+test: images/test
+
+names:
+  0: car
+  1: bus
+  2: truck
+  3: motorcycle

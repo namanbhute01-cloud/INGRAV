@@ -446,7 +446,7 @@ def benchmark_ocr(
     case: OcrCase,
     samples: Sequence[PlateSample],
     *,
-    min_width_px: int = 80,
+    min_width_px: int = 64,
 ) -> OcrRun:
     """Measure one OCR case on the already-decoded crops."""
     if min_width_px < 1:
@@ -563,7 +563,7 @@ def benchmark_detector(
     case: DetectorCase,
     samples: Sequence[PlateSample],
     *,
-    min_width_px: int = 80,
+    min_width_px: int = 64,
     iou_threshold: float = 0.5,
 ) -> DetectorRun:
     """Measure one detector case on labelled full frames."""
@@ -685,7 +685,7 @@ def run_benchmark(
     detector_cases: Sequence[DetectorCase] = (),
     image_root: str | Path = "",
     labels_path: str | Path = "",
-    min_width_px: int = 80,
+    min_width_px: int = 64,
     iou_threshold: float = 0.5,
 ) -> AnprBenchmarkReport:
     """Replay identical samples through every supplied case and build a report."""

@@ -86,7 +86,7 @@ Rules:
 1. Higher layers import lower layers, never the reverse.
 2. `video_source`, `detection` and `storage` do not import each other.
 3. `contracts` imports only the standard library and NumPy.
-4. Heavy libraries (`cv2`, `ultralytics`, `cactus`, OCR engines) stay in adapter files. Storage has one narrow codec adapter (`foundation/storage/codec.py`) with a lazy OpenCV import.
+4. Heavy libraries (`cv2`, `ultralytics`, `cactus`, OCR engines) stay in adapter files. Storage has one narrow codec adapter (`foundation/storage/codec.py`) with a lazy OpenCV import; the detection evaluation adapters (`evaluation/dataset.py`, `evaluation/native.py`, `evaluation/vehicle_eval.py`, `evaluation/runner.py`) decode images or run Ultralytics and own those imports.
 
 The executable rules live in `tests/architecture/test_import_boundaries.py`. They currently check layer direction, sibling independence, pure contracts, heavy-import allow-lists and required package presence.
 
@@ -151,7 +151,7 @@ INGRAV/
     │   │                       preprocess/ (region, resize) ·
     │   │                       postprocess/ (classmap, filters, coords) ·
     │   │                       backends/ (base, fake, registry, yolo/, mirage/) ·
-    │   │                       evaluation/ (metrics, benchmark, report, runner)
+    │   │                       evaluation/ (metrics, benchmark, report, runner, dataset, native, vehicle_eval)
     │   │                       regions/ (config, editor) · visualization/
     │   └── storage/            manager.py · ports.py · ids.py · audit.py
     │                       retention.py · backup.py · roi_store.py · codec.py

@@ -19,13 +19,14 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from ingrav.foundation.storage.database.detections import (
-    DetectionRepository,
-    ModelRunRepository,
-)
 from ingrav.foundation.storage.database.records import RecordStore
-from ingrav.foundation.storage.evidence import EvidenceRepository
 from ingrav.foundation.storage.exporters import StorageExporter, write_csv
+from ingrav.foundation.storage.health import storage_health
+from ingrav.foundation.storage.reset import (
+    CONFIRMATION,
+    apply_reset,
+    build_plan,
+)
 from ingrav.runtime.storage_config import (
     StorageConfig,
     StorageConfigError,
@@ -57,6 +58,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export.add_argument("--out", type=Path, default=None, help="export directory override")
     commands.add_parser("health", help="print row counts and missing-file checks")
+    reset = commands.add_parser(
+        "reset-detections",
+        help="archive and clear unlinked detection rows/evidence (dry-run by default)",
+    )
+    reset.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="report what would change (default; never writes)",
+    )
+    reset.add_argument(
+        "--apply",
+        action="store_true",
+        help="archive, back up and delete eligible detection data",
+    )
+    reset.add_argument(
+        "--confirm",
+        default=None,
+        metavar="TOKEN",
+        help=f"required with --apply: {CONFIRMATION}",
+    )
     return parser
 
 
@@ -117,33 +138,22 @@ def _export(args: argparse.Namespace, storage: StorageConfig) -> int:
 
 
 def _health(args: argparse.Namespace, storage: StorageConfig) -> int:
-    store = RecordStore(storage.db_path)
-    try:
-        evidence_root = storage.evidence_root.expanduser().resolve()
-        evidence = EvidenceRepository(store)
-        statuses = evidence.count_by_status()
-        missing: list[str] = []
-        for item in evidence.list_all():
-            if item.status.value != "stored":
-                continue
-            if not (evidence_root / item.rel_path).is_file():
-                missing.append(item.rel_path)
-        health = store.health()
-        payload = {
-            "ok": bool(health.get("ok")) and not missing,
-            "database": health,
-            "detections": DetectionRepository(store).count(),
-            "model_runs": len(ModelRunRepository(store).list_all()),
-            "evidence_status": statuses,
-            "missing_files": {
-                "count": len(missing),
-                "sample": missing[:20],
-            },
-        }
-        print(json.dumps(payload, indent=2, sort_keys=True))
-        return 0 if payload["ok"] else 1
-    finally:
-        store.close()
+    payload = storage_health(storage)
+    print(json.dumps(payload, indent=2, sort_keys=True))
+    return 0 if payload["ok"] else 1
+
+
+def _reset(args: argparse.Namespace, storage: StorageConfig) -> int:
+    if args.apply and args.dry_run:
+        raise ValueError("choose exactly one of --dry-run or --apply")
+    if not args.apply:
+        plan = build_plan(storage)
+        print(json.dumps(plan.summary(), indent=2, sort_keys=True))
+        return 0
+    plan = build_plan(storage)
+    report = apply_reset(plan, confirm=args.confirm or "")
+    print(json.dumps(report.as_dict(), indent=2, sort_keys=True))
+    return 0 if report.ok else 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -165,6 +175,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "export":
             return _export(args, storage)
+        if args.command == "reset-detections":
+            return _reset(args, storage)
         return _health(args, storage)
     except Exception as exc:  # one clear operator-facing failure
         LOGGER.error("storage command failed: %s", exc)

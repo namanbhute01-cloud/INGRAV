@@ -40,7 +40,22 @@ models/*
 *.engine
 *.openvino
 *.mlpackage
-datasets/
+# Dataset skeleton is part of the repo; owner footage stays ignored.
+datasets/*
+!datasets/vehicle_detection_v1/
+!datasets/vehicle_detection_v1/dataset.yaml
+!datasets/vehicle_detection_v1/dataset_manifest.json
+!datasets/vehicle_detection_v1/annotation_guidelines.md
+!datasets/vehicle_detection_v1/images/
+!datasets/vehicle_detection_v1/images/train/
+!datasets/vehicle_detection_v1/images/val/
+!datasets/vehicle_detection_v1/images/test/
+!datasets/vehicle_detection_v1/images/.gitkeep
+!datasets/vehicle_detection_v1/labels/
+!datasets/vehicle_detection_v1/labels/train/
+!datasets/vehicle_detection_v1/labels/val/
+!datasets/vehicle_detection_v1/labels/test/
+!datasets/vehicle_detection_v1/labels/.gitkeep
 
 # Evidence and media
 *.db

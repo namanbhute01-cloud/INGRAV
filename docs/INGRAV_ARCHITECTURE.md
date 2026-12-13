@@ -352,8 +352,8 @@ class PlateOcr(ABC):
 
 ### 9.5 Quality gate (pure, `quality/gate.py`)
 ```
-passed = width_px  >= min_width_px          # default 80   (to be validated)
-     and height_px >= min_height_px         # default 18
+passed = width_px  >= min_width_px          # default 64   (provisional, re-tune on footage)
+     and height_px >= min_height_px         # default 16
      and sharpness >= min_sharpness         # Laplacian variance, calibrated on owner clips
      and 40 <= mean_brightness <= 220
      and 1.5 <= aspect(w/h) <= 6.5          # covers two-line (~2:1) and single-line (~4–5:1) plates
@@ -480,7 +480,7 @@ anpr:
   detector: { backend: yolo_plate, model: models/plate_det_n.pt, conf: 0.30, imgsz_min: 320, imgsz_max: 640 }
   ocr:      { backend: paddle,     variant: mobile, min_conf: 0.30 }
   search:   { vehicle_pad_pct: 0.05, vertical_band: null }
-  quality:  { min_width_px: 80, min_height_px: 18, min_sharpness: 40, aspect: [1.5, 6.5] }
+  quality:  { min_width_px: 64, min_height_px: 16, min_sharpness: 40, aspect: [1.5, 6.5] }
   schedule: { detect_every_n_samples: 1, ocr_min_interval_s: 0.3, max_ocr_per_track: 15, stop_after_confirmed_extra: 2 }
   consensus:{ min_frames: 3, min_agreement: 0.60, min_weight: 1.2, char_vote: true, buffer_cap: 40 }
   registry: { dedupe_window_s: 900, flag_edit_distance: 1 }

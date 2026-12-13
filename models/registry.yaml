@@ -9,13 +9,16 @@
 # A model becomes `default` only after an evaluation report exists for named
 # data and hardware.  No accuracy claims are implied by this file.
 
-default: vehicle_mirage
+default: vehicle_yolo26n
 
 models:
   vehicle_yolo26n:
     backend: yolo
     task: detect
-    weights: models/yolo/yolo26n.pt
+    # One canonical weight file.  It is git-ignored; install it with
+    # `python tools/setup_models.py` or copy it here manually.
+    weights: models/weights/vehicle_yolo26n.pt
+    sha256: 9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef
     classes:
       truck: [truck]
       bus: [bus]
@@ -23,6 +26,7 @@ models:
       motorcycle: [motorcycle]
     input: { imgsz: 640, imgsz_min: 320, imgsz_max: 960 }
     thresholds: { conf: 0.35, iou: 0.50 }
+    max_det: 300
     device: auto
     requires: { ultralytics: ">=8.4.211" }
     licence: "AGPL-3.0"
@@ -59,11 +63,12 @@ models:
   plate_yolo_n:
     backend: yolo
     task: detect
-    weights: models/yolo/plate_n.pt
+    weights: models/weights/plate_n.pt
     classes:
       license_plate: [license_plate, plate, number_plate]
     input: { imgsz: 640, imgsz_min: 320, imgsz_max: 960 }
-    thresholds: { conf: 0.25 }
+    thresholds: { conf: 0.25, iou: 0.50 }
+    max_det: 100
     device: auto
     requires: { ultralytics: ">=8.4.211" }
     licence: "AGPL-3.0"

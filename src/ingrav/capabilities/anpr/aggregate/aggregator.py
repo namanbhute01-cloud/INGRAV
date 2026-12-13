@@ -216,12 +216,15 @@ class AnprAggregator:
         )
 
         text_final: str | None = best_text
-        if final and (best_text is None or valid_format == "none"):
-            status = PlateStatus.UNREADABLE
-            text_final = None
-        elif confirmed:
+        if confirmed:
             status = PlateStatus.CONFIRMED
+        elif final and best_text is None:
+            status = PlateStatus.UNREADABLE
         else:
+            # A live track is provisional until it has consensus.  A readable
+            # string whose shape the India-only classifier does not recognise
+            # (for example a foreign plate) also stays provisional: discarding
+            # it would make the plate list lie about a successful OCR read.
             status = PlateStatus.PROVISIONAL
 
         return PlateReading(

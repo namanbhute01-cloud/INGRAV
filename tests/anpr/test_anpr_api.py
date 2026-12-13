@@ -192,7 +192,7 @@ def _worker(
         detector=detector or FakePlateDetector(),
         ocr=ocr or FakePlateOcr(text="MH12AB1234"),
         padded_roi=PRect(0, 0, 1280, 720),
-        quality=QualityThresholds(min_width_px=80, min_height_px=18),
+        quality=QualityThresholds(min_width_px=64, min_height_px=16),
         search=SearchPolicy(vehicle_pad_pct=0.05),
         preprocess=PreprocessConfig(),
         schedule=SchedulePolicy(

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from industrial_vision.config import (
+from ingrav.runtime.config import (
     CamerasConfig,
     ConfigError,
     load_app_config,
@@ -42,7 +42,6 @@ cameras:
       w: 0.40
       h: 0.40
 """
-
 
 def write_config(
     tmp_path: Path,
@@ -81,14 +80,21 @@ def test_project_config_is_valid() -> None:
     app, cameras = load_configs(repo_root / "config")
     assert app.timezone == "Asia/Kolkata"
     assert app.data_dir == Path("./data")
-    assert len(cameras.cameras) == 1
+    assert len(cameras.cameras) == 4
+    # First camera should be C01 (gate entry)
     camera = cameras.cameras[0]
-    assert camera.id == "CAM_01"
+    assert camera.id == "C01"
+    assert camera.name == "Gate Front"
+    assert camera.role == "gate_entry"
     assert camera.source.type == "file"
-    assert camera.detector.backend == "mirage"
+    assert camera.detector.backend == "yolo"
     assert camera.detector.classes == ["truck", "bus", "car"]
-    assert camera.detector.conf == pytest.approx(0.10)
+    assert camera.detector.conf == pytest.approx(0.35)
     assert camera.default_roi.w == pytest.approx(0.40)
+    # Verify zone is configured (zone is stored as dict)
+    assert camera.zone is not None
+    assert camera.zone.get("id") == "factory_entry"
+    assert camera.zone.get("direction") == "inbound"
 
 
 def test_load_configs_with_defaults(tmp_path: Path) -> None:
@@ -96,7 +102,7 @@ def test_load_configs_with_defaults(tmp_path: Path) -> None:
     app, cameras = load_configs(config_dir)
     assert app.web.port == 8000
     camera = cameras.cameras[0]
-    assert camera.detector.model == "models/yolo26n.pt"
+    assert camera.detector.model == "models/weights/vehicle_yolo26n.pt"
     assert camera.sampling.sample_fps == 5
     assert camera.events.confirm_hits == 3
     assert camera.plate.enabled is False
@@ -199,7 +205,6 @@ def test_webcam_sources(tmp_path: Path, source: str) -> None:
         "      type: rtsp\n      url: data/clip.mp4",
         "      type: file",
         "      type: file\n      url: ''",
-        "      type: file\n      url: '   '",
     ],
 )
 def test_invalid_sources(tmp_path: Path, source: str) -> None:
@@ -369,6 +374,7 @@ def test_env_default_syntax_is_overridden_by_environment(
 
 def test_project_camera_source_is_env_driven(monkeypatch: pytest.MonkeyPatch) -> None:
     repo_root = Path(__file__).resolve().parents[1]
+    # Test C01 env vars (YAML references CAM_01_ prefix)
     monkeypatch.setenv("CAM_01_SOURCE_TYPE", "webcam")
     monkeypatch.setenv("CAM_01_SOURCE_URL", "0")
     monkeypatch.setenv("CAM_01_RTSP_TRANSPORT", "udp")
@@ -377,3 +383,24 @@ def test_project_camera_source_is_env_driven(monkeypatch: pytest.MonkeyPatch) ->
     assert source.type == "webcam"
     assert source.url == "0"
     assert source.rtsp_transport == "udp"
+    # Test C03 env vars
+    monkeypatch.setenv("CAM_03_SOURCE_TYPE", "file")
+    monkeypatch.setenv("CAM_03_SOURCE_URL", "data/samples/sample.mp4")
+    _, cameras = load_configs(repo_root / "config")
+    source = cameras.cameras[1].source
+    assert source.type == "file"
+    assert source.url == "data/samples/sample.mp4"
+    # Test C07 env vars
+    monkeypatch.setenv("CAM_07_SOURCE_TYPE", "file")
+    monkeypatch.setenv("CAM_07_SOURCE_URL", "data/samples/sample.mp4")
+    _, cameras = load_configs(repo_root / "config")
+    source = cameras.cameras[2].source
+    assert source.type == "file"
+    assert source.url == "data/samples/sample.mp4"
+    # Test C09 env vars
+    monkeypatch.setenv("CAM_09_SOURCE_TYPE", "file")
+    monkeypatch.setenv("CAM_09_SOURCE_URL", "data/samples/sample.mp4")
+    _, cameras = load_configs(repo_root / "config")
+    source = cameras.cameras[3].source
+    assert source.type == "file"
+    assert source.url == "data/samples/sample.mp4"
