@@ -98,7 +98,7 @@ def run_native_validation(
             'ultralytics is not installed; run pip install -e ".[detect]"'
         ) from exc
 
-    model = ultralytics.YOLO(str(weight_path))  # type: ignore[attr-defined]
+    model = ultralytics.YOLO(str(weight_path))
     model_names = getattr(model, "names", {})
     model_names = (
         {int(key): str(value) for key, value in model_names.items()}

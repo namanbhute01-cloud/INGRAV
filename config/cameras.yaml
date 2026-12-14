@@ -250,3 +250,6 @@ multicamera:
   # Near-tied candidates are all treated as ambiguous and never auto-linked.
   ambiguity_margin: 0.05
   max_candidates: 10
+  # Administrative timeout closure; does not verify a visit or invent exit time.
+  # Provisional starting value (6 h); tune once site visits are measured.
+  visit_close_after_s: 21600

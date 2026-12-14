@@ -44,7 +44,7 @@ def test_defaults_follow_the_application_data_dir(tmp_path: Path) -> None:
     assert config.drive.lease_s == 300.0
     assert config.drive.backoff_base_s == 15.0
     assert config.drive.backoff_max_s == 3600.0
-    assert config.drive.delete_local is True
+    assert config.drive.delete_local is False
     assert config.drive.timeout_s == 60.0
 
 

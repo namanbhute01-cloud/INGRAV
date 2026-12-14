@@ -308,6 +308,24 @@ class VisitRepository:
             ).fetchall()
         return tuple(_visit(row) for row in rows)
 
+    def close(self, visit_id: str, *, now: datetime | None = None) -> VisitRow:
+        """Mark one visit closed without inventing an exit time or verification."""
+        when = now or utc_now()
+        require_aware(when, "VisitRepository.close(now)")
+        with self.store._lock:
+            connection = self.store.connection
+            connection.execute(
+                "UPDATE vehicle_visits SET status = 'closed', updated_at = ? "
+                "WHERE visit_id = ? AND status = 'open'",
+                (_iso(when), visit_id),
+            )
+            row = connection.execute(
+                "SELECT * FROM vehicle_visits WHERE visit_id = ?", (visit_id,)
+            ).fetchone()
+        if row is None:
+            raise StorageError(f"visit not found: {visit_id}")
+        return _visit(row)
+
     def count(self, *, status: str | None = None) -> int:
         with self.store._lock:
             if status is None:

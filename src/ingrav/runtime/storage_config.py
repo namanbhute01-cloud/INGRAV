@@ -49,7 +49,7 @@ class DriveArchiveConfig:
     lease_s: float = 300.0
     backoff_base_s: float = 15.0
     backoff_max_s: float = 3600.0
-    delete_local: bool = True
+    delete_local: bool = False
     timeout_s: float = 60.0
 
     def __post_init__(self) -> None:
@@ -231,7 +231,7 @@ def load_storage_config(
         lease_s=_number(values, "STORAGE_DRIVE_LEASE_S", 300.0),
         backoff_base_s=_number(values, "STORAGE_DRIVE_BACKOFF_BASE_S", 15.0),
         backoff_max_s=_number(values, "STORAGE_DRIVE_BACKOFF_MAX_S", 3600.0),
-        delete_local=_boolean(values, "STORAGE_DRIVE_DELETE_LOCAL", True),
+        delete_local=_boolean(values, "STORAGE_DRIVE_DELETE_LOCAL", False),
         timeout_s=_number(values, "STORAGE_DRIVE_TIMEOUT_S", 60.0),
     )
     return StorageConfig(

@@ -43,6 +43,7 @@ def _setup(
         root_folder_id="drive-root",
         expected_account_email=DRIVE_ACCOUNT,
         max_attempts=max_attempts,
+        delete_local=True,
     )
     worker = DriveArchiveWorker(
         service,

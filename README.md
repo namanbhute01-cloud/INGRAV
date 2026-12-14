@@ -11,20 +11,20 @@ ANPR) and use cases (inbound goods) on top. One importable package lives under
 `src/ingrav/`; the old top-level packages remain as deprecation shims for one
 release.
 
-**Current state (12 Dec 2026):** platform restructure and Module 03 storage are
+**Current state (14 Dec 2026):** platform restructure and Module 03 storage are
 implemented. Video sources (RTSP/file/webcam/image directory/URL/push),
 registry-driven detection (YOLO/Mirage/fake), tracking, ANPR (disabled by
 default), generic records/evidence/detections/model runs, CSV/receipt exports
 and the inbound-goods record lifecycle all have tests. Accepted live detections
-now persist through Module 03 on a bounded storage worker: detection rows,
+persist through Module 03 on a bounded storage worker: detection rows,
 model-run provenance and one clean detection folder under
 `data/events/detections/` (`cars/`, `trucks/`, `buses/` and one combined
 `detections.csv`); the legacy `data/detectedstuff/` writer is no longer on the
-live path; that folder was removed on 2026-12-13 on explicit request. Zone-event-driven record creation and retention
-jobs remain open. ANPR accuracy
-remains **unmeasured** pending labelled owner footage. No accuracy or speed
-claim is made beyond the benchmarks in
-[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+live path. A closed gate-entry truck tracklet automatically creates exactly one
+`INV-` visit; later cameras produce review candidates, and open visits are
+closed after a configurable idle timeout. ANPR accuracy remains **unmeasured**
+pending labelled owner footage. No accuracy or speed claim is made beyond the
+benchmarks in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ## Modules and layers
 
@@ -202,10 +202,15 @@ the one-time setup, then start normally:
 ./start.sh
 ```
 
-The local detection folders become staging only: a bounded worker uploads each
-crop, verifies the remote copy, and deletes the local file only after
-verification. The setup writes `STORAGE_DRIVE_*` into `.env`; see
-[`docs/CONFIG.md`](docs/CONFIG.md#module-03-storage-env).
+The local detection folders become staging when Drive archiving is enabled: a
+bounded worker uploads each crop and verifies the remote copy. Local deletion is
+opt-in (`STORAGE_DRIVE_DELETE_LOCAL=true`) and happens only after verification;
+the default is `false`, which keeps a local mirror. Drive class folders follow
+the configured detector classes (`DETECTION_CLASSES` / `cameras.yaml`): `car`
+goes to `cars`, `truck` to `trucks`, and a custom class keeps its safe name.
+`ingrav-drive init` creates one folder per configured class, and the uploader
+creates a missing class folder on demand. The setup writes `STORAGE_DRIVE_*`
+into `.env`; see [`docs/CONFIG.md`](docs/CONFIG.md#module-03-storage-env).
 
 ### Inbound-goods CLI
 
@@ -273,8 +278,9 @@ The deprecated `detection-core` script still works.
   model-run provenance and crops under one detection folder
   (`data/events/detections/cars|trucks|buses/`) plus one combined
   `detections.csv`. Persistence policy and crop frequency are configuration,
-  not code. Zone events still do not create inbound records automatically;
-  `events_only` is available for record-linked-only capture.
+  not code. Closed gate-entry truck tracklets create one inbound visit
+  automatically; later cameras produce review candidates. `events_only` is
+  available for record-linked-only capture.
 
 ## Tests and quality
 
@@ -287,14 +293,14 @@ The deprecated `detection-core` script still works.
 python tools/verify_models.py
 ```
 
-Current result (12 Dec 2026): **753 passed, 8 skipped**; ruff check/format and
-mypy are clean. The suite covers geometry/config, reconnect and lag, ROI
-persistence, live fake-backend detection, preview overlays, migrations, model
-registry selection, storage records/evidence/detections, detection capture
-modes and class paths, SQLite-driven CSV idempotency, inbound goods and CLI,
-video source adapters, ANPR and architecture import boundaries. Pure modules
-must stay ≥ 90 % covered. Real backends are opt-in with
-`INGRAV_RUN_REAL_BACKENDS=1`.
+Current result (14 Dec 2026, clean environment with `.[dev]` only):
+**1007 passed, 10 skipped**; ruff check/format, mypy and import-linter are
+clean. The suite covers geometry/config, reconnect and lag, ROI persistence,
+live fake-backend detection, preview overlays, migrations, model registry
+selection, storage records/evidence/detections, detection capture modes and
+class paths, SQLite-driven CSV idempotency, inbound goods and CLI, video source
+adapters, ANPR and architecture import boundaries. Pure modules must stay
+≥ 90 % covered. Real backends are opt-in with `INGRAV_RUN_REAL_BACKENDS=1`.
 
 ## Layout
 
@@ -333,20 +339,23 @@ tools/                      synthetic clip, model verifier, benchmarks
 
 ## Known limitations
 
-- One camera in the shipped configuration; the code is per-camera and can be
-  extended, but multi-camera identity is out of scope.
+- The shipped configuration declares four camera roles, but physical
+  multi-camera identity is not proven. Track ids are camera-local; the default
+  `review_only` association mode produces candidates and never merges them.
 - ROI is rectangular only.
 - Mirage is far below realtime on the current laptop; YOLO is the development
   backend.
 - The IoU tracker is a stopgap; it has no Kalman motion model and no explicit
   track-exit event.
-- Zone-event/record lifecycle, event-driven inbound creation, retention jobs,
-  backup/restore, outbox delivery and the operator record UI are not
-  implemented. The evidence writer does enforce `STORAGE_MIN_FREE_GB`.
-- Live detections are not yet linked to `inbound_visit` records. The default
-  `STORAGE_DETECTIONS_POLICY=all` still saves every accepted detection; choose
-  `events_only` if you only want record-linked detections. `ingrav-inbound` is
-  usable from the CLI and code, not from the live preview.
+- The live engine creates one `INV-` record from a closed gate-entry truck
+  tracklet and closes idle visits by timeout. It does not yet provide an
+  operator record-review UI, weighbridge hardware integration, retention/backup
+  automation or global cross-visit identity. The evidence writer enforces
+  `STORAGE_MIN_FREE_GB`.
+- Cross-camera links remain suggestions unless an operator accepts them (or a
+  validated `auto_strict` policy is enabled). `STORAGE_DETECTIONS_POLICY=all`
+  still saves every accepted detection; choose `events_only` for record-linked
+  detections only.
 - ANPR accuracy is **unmeasured** until labelled owner footage exists; the
   registry, API, UI and live wiring are in place. `config/anpr.yaml` stays
   `enabled: false`.

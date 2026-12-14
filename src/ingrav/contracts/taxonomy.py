@@ -7,7 +7,7 @@ platform.  It performs no I/O and imports no model runtime.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 UNKNOWN_CLASS = "unknown"
 
@@ -98,6 +98,21 @@ def detection_folder_name(raw_name: str | None) -> str:
     return DETECTION_FOLDER_ALIASES.get(canonical, canonical)
 
 
+def detection_folder_names(raw_names: Iterable[str] | None = None) -> tuple[str, ...]:
+    """Return one deduplicated detection folder name per configured class.
+
+    ``None`` returns the built-in taxonomy folders.  An explicit iterable maps
+    each class through :func:`detection_folder_name`, so the folder set follows
+    the configured detector classes (for example ``forklift`` -> ``forklift``).
+    A comma-separated string is accepted as a convenience for environment values.
+    """
+    if raw_names is None:
+        return tuple(sorted(set(DETECTION_FOLDER_ALIASES.values())))
+    items: Iterable[str] = raw_names.split(",") if isinstance(raw_names, str) else raw_names
+    names = {detection_folder_name(str(name)) for name in items if str(name).strip()}
+    return tuple(sorted(names))
+
+
 __all__ = [
     "CLASS_ALIASES",
     "DETECTION_FOLDER_ALIASES",
@@ -105,4 +120,5 @@ __all__ = [
     "canonical_class",
     "class_directory_name",
     "detection_folder_name",
+    "detection_folder_names",
 ]

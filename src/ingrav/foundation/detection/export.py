@@ -107,7 +107,7 @@ def export_openvino(
     try:
         shutil.copy2(source, staged_weights)
         try:
-            exported = ultralytics.YOLO(str(staged_weights)).export(  # type: ignore[attr-defined]
+            exported = ultralytics.YOLO(str(staged_weights)).export(
                 format="openvino",
                 imgsz=imgsz,
                 half=half,

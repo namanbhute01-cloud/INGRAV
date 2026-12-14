@@ -27,7 +27,9 @@ def test_check_reports_versions(capsys) -> None:
     assert payload["module"] == "ingrav.foundation.detection"
     assert payload["opencv"]
     assert "hardware" in payload
-    assert payload["models"]["yolo"]["weights_present"] is True
+    yolo = payload["models"]["yolo"]
+    assert isinstance(yolo["weights_present"], bool)
+    assert yolo["weights_present"] is Path(yolo["weights"]).is_file()
 
 
 def test_preview_writes_annotated_frames(sample_clip: Path, tmp_path: Path, capsys) -> None:

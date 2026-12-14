@@ -20,6 +20,7 @@ htmlcov/
 .env
 .env.*
 !.env.example
+owner/
 
 # Runtime data: database, evidence, sample clips
 data/*

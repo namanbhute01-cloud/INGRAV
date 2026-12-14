@@ -19,17 +19,18 @@ import base64
 import hashlib
 import json
 import logging
+import os
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ingrav.contracts.archive import ArchiveStatus
+from ingrav.contracts.taxonomy import detection_folder_names
 from ingrav.foundation.storage.archive import (
     ARCHIVE_ROOT_NAME,
-    DETECTION_CLASS_FOLDERS,
     ArchiveOutbox,
     ArchiveService,
     DriveAuthError,
@@ -41,6 +42,7 @@ from ingrav.foundation.storage.archive import (
 )
 from ingrav.foundation.storage.database.records import RecordStore
 from ingrav.foundation.storage.evidence import EvidenceRepository, PathManager
+from ingrav.runtime.config import ConfigError, load_cameras_config
 from ingrav.runtime.env import load_env_file
 from ingrav.runtime.storage_config import (
     DriveArchiveConfig,
@@ -144,6 +146,10 @@ def main(
     except StorageConfigError as exc:
         LOGGER.error("storage configuration error: %s", exc)
         return 2
+    # ``--db`` is a per-command override used by status/drain/retry/enqueue.
+    # Apply it before opening the store; otherwise the flag is silently ignored.
+    if getattr(args, "db", None) is not None:
+        storage = replace(storage, db_path=args.db)
     drive = _drive_config(storage.drive, args)
     try:
         if args.command == "auth":
@@ -212,6 +218,32 @@ def _auth(drive: DriveArchiveConfig, args: argparse.Namespace) -> int:
     return 0
 
 
+def _configured_detection_classes() -> tuple[str, ...] | None:
+    """Return detection classes from ``cameras.yaml``/``DETECTION_CLASSES``.
+
+    ``None`` keeps the built-in taxonomy folder set (used when no camera config
+    and no environment class list are available).
+    """
+    config_path = Path("config") / "cameras.yaml"
+    if config_path.is_file():
+        try:
+            cameras = load_cameras_config(config_path)
+        except (ConfigError, OSError, ValueError) as exc:
+            LOGGER.warning("could not load %s for Drive class folders: %s", config_path, exc)
+        else:
+            names = [
+                name
+                for camera in cameras.cameras
+                if camera.enabled
+                for name in camera.detector.classes
+            ]
+            if names:
+                return tuple(dict.fromkeys(names))
+    raw = os.environ.get("DETECTION_CLASSES", "")
+    env_names = tuple(part.strip() for part in raw.split(",") if part.strip())
+    return env_names or None
+
+
 def _init(
     drive: DriveArchiveConfig,
     args: argparse.Namespace,
@@ -230,15 +262,18 @@ def _init(
             raise DriveError(f"archive root id is not a folder: {root}", retryable=False)
     else:
         root = gateway.ensure_folder(ARCHIVE_ROOT_NAME, None)
-    folders = ensure_archive_layout(gateway, root)
+    class_names = _configured_detection_classes()
+    class_folders = detection_folder_names(class_names)
+    folders = ensure_archive_layout(gateway, root, class_names=class_names)
     write_test: dict[str, str] = {}
     if not args.skip_write_test:
-        write_test = _write_test(gateway, folders)
+        write_test = _write_test(gateway, folders, class_folders)
     write_ok = all(value == "ok" for value in write_test.values())
     payload = {
         "account": email,
         "root_folder_id": root,
         "root_folder_name": ARCHIVE_ROOT_NAME,
+        "class_folders": list(class_folders),
         "folders": folders,
         "write_test": write_test,
         "write_test_ok": write_ok,
@@ -251,14 +286,18 @@ def _init(
     return 0
 
 
-def _write_test(gateway: DriveGateway, folders: dict[str, str]) -> dict[str, str]:
+def _write_test(
+    gateway: DriveGateway,
+    folders: dict[str, str],
+    class_names: Iterable[str],
+) -> dict[str, str]:
     """Upload and trash one tiny PNG per class folder to prove write access."""
     results: dict[str, str] = {}
     expected_md5 = hashlib.md5(_SAMPLE_PNG).hexdigest()
     with TemporaryDirectory(prefix="ingrav-drive-") as directory:
         path = Path(directory) / "ingrav-drive-check.png"
         path.write_bytes(_SAMPLE_PNG)
-        for class_name in DETECTION_CLASS_FOLDERS:
+        for class_name in class_names:
             file_id: str | None = None
             try:
                 file_id = gateway.new_file_id()

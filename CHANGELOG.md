@@ -21,9 +21,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   local staging folder.
 - Drive layout mirrors local class grouping:
   `INGRAV_ARCHIVE/detections/{plural-class}/`, `records/{INV-...}/` and
-  `exports/`. The stable global `EV-` id, camera-local track id, class, camera
-  and checksums stay in SQLite and in Drive `appProperties`; no cross-camera
-  identity is implied.
+  `exports/`. The folder set follows the configured detector classes
+  (`DETECTION_CLASSES` or each enabled camera's `detector.classes`): `car` →
+  `cars`, `truck` → `trucks`, custom classes keep their safe name. `init`
+  creates one folder per configured class and its write test covers each; the
+  uploader also creates a missing class folder on demand. The stable global
+  `EV-` id, camera-local track id, class, camera and checksums stay in SQLite
+  and in Drive `appProperties`; no cross-camera identity is implied.
 - Durable outbox states `pending`, `uploading`, `retry`, `verified`,
   `local_deleted` and `failed`, with leases, stale-lease recovery, exponential
   retry backoff, attempt exhaustion and explicit operator retry. Authentication
@@ -45,10 +49,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   id and verified/local-deleted timestamps; `ingrav-storage health` reports
   archive counts and treats a verified, deliberately deleted local file as
   archived rather than missing.
-- Tests for migration/outbox behaviour, layout mapping, checksum and remote
-  verification, upload/retry/permanent-failure paths, duplicate adoption,
-  local-deletion safety, auth pause, worker lifecycle, configuration, CSV/health
-  integration and the Drive CLI.
+- Tests for migration/outbox behaviour, layout mapping, configured class
+  folder discovery, checksum and remote verification, upload/retry/permanent-
+  failure paths, duplicate adoption, local-deletion safety, auth pause, worker
+  lifecycle, configuration, CSV/health integration and the Drive CLI.
 
 ### Added — multi-camera tracking and accuracy tooling (2026-12-14)
 - Four-camera shipped config: `C01` Gate Front (`gate_entry`), `C03` Side View
@@ -108,12 +112,39 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   normalisation is refused.
 - Tests for capture-clock anomalies, visit/candidate persistence, coordinator
   review/accept/auto-strict paths, and engine flush-to-visit wiring.
+- Administrative visit timeout closure: `multicamera.visit_close_after_s`
+  (default `0` = disabled; shipped `21600`) closes open visits idle for that
+  period from a bounded engine thread. Closure uses the checklist-derived
+  status, keeps the exit time unknown and never merges identities. The
+  coordinator serialises closure with gate-entry creation and candidate linking
+  so a just-touched visit is not closed from a stale snapshot.
+
+### Fixed — production validation (2026-12-14)
+- Google Drive uploads failed because the adapter called the removed
+  `google.oauth2.credentials.Credentials.authorize`; it now builds
+  `google_auth_httplib2.AuthorizedHttp` from the credentials and HTTP client.
+  Validated against the live API: 97 evidence images uploaded and verified,
+  with bus, car and truck rows stored under their matching Drive class folders;
+  remote id, parent, name, size, MD5 and SHA-256 checked, and all local files
+  retained with deletion disabled. A transient `ServerNotFoundError` left 30
+  rows in backoff; a later drain verified them without creating duplicates.
+- `ingrav-drive --db` was parsed but ignored; the override is now applied
+  before the store opens, so `status`, `drain`, `retry`, `enqueue` and the
+  worker operate on the requested database.
+- Local archive deletion is now opt-in. `DriveArchiveConfig.delete_local`
+  defaults to `false`; `STORAGE_DRIVE_DELETE_LOCAL=true` is required to remove
+  staging files after remote verification. Tests that exercise deletion set it
+  explicitly.
+- Public CI: removed stale `type: ignore[attr-defined]` comments, added
+  optional-import mypy overrides for the `drive` extra, and corrected the
+  weights-version test to assert the real presence flag.
 
 ### Changed — multi-camera tracking and accuracy tooling (2026-12-14)
 - Storage docs, `docs/CONFIG.md`, `docs/modules/MODULE_03.md`,
   `docs/DECISIONS.md` (D-047) and `.env.example` document the optional
   `STORAGE_DRIVE_*` archive settings and the `drive` extra. Live Drive
-  authorization and owner-footage archive throughput remain pending.
+  authorization and upload/verification are validated; owner-footage archive
+  throughput remains unmeasured.
 - `config/bytetrack_v01.yaml` never existed; `config/tracker_v01.yaml` is the
   single per-camera tracker config, and `DetectorConfig` now defaults to it.
 - Tracker buffers are documented in sampled updates (15 ≈ 3 s at 5 fps), not

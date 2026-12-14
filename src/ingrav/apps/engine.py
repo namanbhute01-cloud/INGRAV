@@ -107,6 +107,7 @@ _PLACEHOLDER_QUALITY = 70
 _FRAME_BOUNDARY = b"--frame\r\n"
 _RETENTION_INTERVAL_S = 24 * 60 * 60
 _EXPORT_INTERVAL_S = 60.0
+_VISIT_CLOSE_INTERVAL_S = 60.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +157,8 @@ class VisionEngine:
         self._export_thread: threading.Thread | None = None
         self._export_stop = threading.Event()
         self._export_status: dict[str, object] = {"enabled": False}
+        self._visit_close_thread: threading.Thread | None = None
+        self._visit_close_stop = threading.Event()
         self._anpr_config = anpr_config
         self._event_bus = event_bus
         self._plate_store = plate_store
@@ -198,6 +201,7 @@ class VisionEngine:
             self._start_anpr_store()
         self._restore_rois()
         self._start_detection_storage()
+        self._start_visit_close_job()
         for camera in self._cameras.values():
             if not camera.enabled:
                 continue
@@ -231,6 +235,11 @@ class VisionEngine:
         for worker in self._workers.values():
             worker.stop()
         self._workers.clear()
+        self._visit_close_stop.set()
+        visit_close_thread = self._visit_close_thread
+        if visit_close_thread is not None:
+            visit_close_thread.join(timeout=3.0)
+        self._visit_close_thread = None
         self._stop_detection_storage()
         self._retention_stop.set()
         retention_thread = self._retention_thread
@@ -466,6 +475,7 @@ class VisionEngine:
             ),
             inbound=inbound,
             camera_roles=roles,
+            visit_close_after_s=policy_config.visit_close_after_s,
         )
 
     def _start_export_thread(self) -> None:
@@ -554,6 +564,32 @@ class VisionEngine:
                 store.close()
             except Exception:  # pragma: no cover - shutdown best effort
                 LOGGER.warning("record store close failed during shutdown")
+
+    def _start_visit_close_job(self) -> None:
+        """Close timed-out visits without blocking camera inference."""
+        coordinator = self._multicamera
+        if coordinator is None or coordinator.visit_close_after_s <= 0:
+            return
+        self._visit_close_stop.clear()
+        thread = threading.Thread(
+            target=self._run_visit_close,
+            name="visit-timeout",
+            daemon=True,
+        )
+        self._visit_close_thread = thread
+        thread.start()
+
+    def _run_visit_close(self) -> None:
+        while True:
+            coordinator = self._multicamera
+            if coordinator is None:
+                return
+            try:
+                coordinator.close_stale()
+            except Exception as exc:  # fail soft: closure must not stop the app
+                LOGGER.error("Visit timeout closure failed: %s", exc)
+            if self._visit_close_stop.wait(_VISIT_CLOSE_INTERVAL_S):
+                return
 
     def _on_detections(
         self,

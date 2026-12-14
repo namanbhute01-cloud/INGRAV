@@ -188,6 +188,89 @@ owner still is ignored, so the command is reproducible only on a machine that
 has it; the deterministic fake path is covered by
 `tests/anpr/test_anpr_benchmark.py`.
 
+---
+
+# Owner-footage validation protocol
+
+No owner footage or labelled plate text is in this repository. The commands
+below define what must be collected and how it will be measured; they are not
+results. Do not quote an accuracy, camera-load or production-readiness number
+until the corresponding stage has completed on owner data.
+
+## Stage 1 — ANPR sanity set (50 labelled crops)
+
+Collect 50 plate crops from real gate footage covering day, night, headlight
+glare, rain, angle, partial occlusion and both near/far plates. Keep the
+original crop files and write `labels.csv` with the documented columns:
+
+```csv
+file,plate_text,plate_width_px,notes
+crop_001.jpg,MH12AB1234,120,front daylight
+crop_002.jpg,,,negative crop
+```
+
+Include at least 10 negatives (no readable plate) and keep the true text
+unedited. Run both candidate OCRs on identical crops:
+
+```bash
+python -m anpr_core.main benchmark --crops owner/anpr/crops \
+  --labels owner/anpr/labels.csv \
+  --detector fast_alpr --ocr fast_plate_ocr --ocr rapidocr \
+  --clahe off --band off \
+  --json runs/anpr/sanity.json --markdown runs/anpr/sanity.md
+```
+
+Accept the set only if the report has text labels; `—` means unmeasured.
+Record exact-match, CER, detection recall/precision, `too_small` share, p50/p95
+and RSS. This is a sanity/evaluation set, not training data, and 50 crops are
+too few for a stable accuracy claim.
+
+## Stage 2 — Encounter set (200–500 visits)
+
+Collect 200–500 complete gate encounters (all four camera views where
+available), not isolated frames. Label vehicle boxes with the
+`datasets/vehicle_detection_v1/` guidelines and freeze by visit/session:
+
+- extract native-resolution frames; name them
+  `<visit-or-session>__<frame>.<ext>`;
+- assign every visit to exactly one of train/val/test; never split adjacent
+  frames;
+- include empty-road and non-truck frames;
+- keep the test split untouched, then run:
+
+```bash
+python tools/validate_dataset.py datasets/vehicle_detection_v1 --require-images
+python -m ingrav.apps.cli.detection_cli dataset-check \
+  --dataset datasets/vehicle_detection_v1
+python -m ingrav.apps.cli.detection_cli freeze-test \
+  --dataset datasets/vehicle_detection_v1
+python -m ingrav.apps.cli.detection_cli evaluate \
+  --dataset datasets/vehicle_detection_v1 --split test \
+  --out runs/detection/owner/test
+```
+
+Report per-class precision/recall/F1/mIoU, truck/bus confusion, false
+positives per empty frame and per-scenario results. Split sizes must be
+reported with the result; a small test split widens uncertainty and must be
+stated as such.
+
+## Stage 3 — Live camera load
+
+Replay one owner clip per camera through the exact engine path and record
+detection p50/p95, dropped frames, CPU cores, process/peak RSS and queue
+backlog at the configured `sample_fps`, `imgsz_min`/`imgsz_max` and tracker
+settings. Run one camera at a time, then all enabled cameras together. State
+the hardware, clip duration, resolution and model version. If the full set does
+not sustain the configured sampling rate, report the measured rate instead of
+calling it realtime.
+
+## Privacy and retention
+
+Plate text and vehicle images are personal-data-adjacent. Keep owner data
+outside Git (`owner/` or another ignored path), restrict access, apply the
+configured retention period and delete raw clips when the evaluation is
+complete. Never commit credentials, tokens or plate images used for evaluation.
+
 
 ## Reproduce
 

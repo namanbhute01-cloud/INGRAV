@@ -341,6 +341,11 @@ class MultiCameraConfig(BaseModel):
     plate_match_min_conf: float = Field(default=0.60, ge=0.0, le=1.0)
     ambiguity_margin: float = Field(default=0.05, ge=0.0, le=1.0)
     max_candidates: int = Field(default=10, ge=1)
+    visit_close_after_s: float = Field(
+        default=0.0,
+        ge=0.0,
+        description=("Close open visits idle for this many seconds; 0 disables timeout closure"),
+    )
 
 
 class CamerasConfig(BaseModel):

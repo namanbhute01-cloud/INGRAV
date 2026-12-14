@@ -589,6 +589,7 @@ def test_engine_archives_detection_evidence_then_deletes_the_local_copy(
         upload_interval_s=0.05,
         batch_size=5,
         lease_s=60.0,
+        delete_local=True,
     )
     storage = StorageConfig(
         db_path=tmp_path / "site.db",

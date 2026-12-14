@@ -250,12 +250,15 @@ class GoogleDriveGateway:
                 else:
                     raise DriveAuthError("Drive token is invalid; run 'ingrav-drive auth' again")
             import httplib2
+            from google_auth_httplib2 import AuthorizedHttp
             from googleapiclient.discovery import build
         except DriveAuthError:
             raise
         except Exception as exc:
             raise DriveAuthError(f"Drive authentication failed: {type(exc).__name__}") from exc
-        http = credentials.authorize(httplib2.Http(timeout=self.timeout_s))
+        # google-auth credentials do not expose oauth2client's ``authorize``.
+        # AuthorizedHttp is the supported adapter for httplib2-based clients.
+        http = AuthorizedHttp(credentials, http=httplib2.Http(timeout=self.timeout_s))
         return build("drive", "v3", http=http, cache_discovery=False)
 
     def account_email(self) -> str:

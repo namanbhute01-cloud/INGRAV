@@ -306,6 +306,7 @@ multicamera:
   plate_match_min_conf: 0.60      # provisional; both reads must meet it to auto-link
   ambiguity_margin: 0.05          # near-tied candidates are never auto-linked
   max_candidates: 10
+  visit_close_after_s: 21600      # 6 h; 0 disables timeout closure
 ```
 
 | Key | Meaning |
@@ -316,10 +317,14 @@ multicamera:
 | `multicamera.plate_match_min_conf` | Minimum confidence for **both** plate reads before an exact match may auto-link. Provisional, not a measured accuracy value. |
 | `multicamera.ambiguity_margin` | If the top two candidates score within this margin, none may auto-link. |
 | `multicamera.max_candidates` | Upper bound on suggestions returned for one tracklet. |
+| `multicamera.visit_close_after_s` | Close an open visit after this many seconds without a new sighting. `0` disables timeout closure. Closure is administrative: the record keeps its checklist-derived status and no exit time is invented. Shipped value is `21600` (6 h), provisional until measured. |
 
 Travel times are placeholders until measured on site. One gate-entry event
 creates one `INV-` transaction; later cameras update that transaction instead
-of creating a second one. Ambiguous identities are never auto-merged.
+of creating a second one. An open visit with no new sighting for
+`multicamera.visit_close_after_s` is closed by the live engine; that timeout is
+administrative and does not verify the record or invent an exit time. Ambiguous
+identities are never auto-merged.
 
 Association rules implemented in the pure service:
 
@@ -421,7 +426,7 @@ STORAGE_DRIVE_MAX_ATTEMPTS=12
 STORAGE_DRIVE_LEASE_S=300
 STORAGE_DRIVE_BACKOFF_BASE_S=15
 STORAGE_DRIVE_BACKOFF_MAX_S=3600
-STORAGE_DRIVE_DELETE_LOCAL=true
+STORAGE_DRIVE_DELETE_LOCAL=false
 STORAGE_DRIVE_TIMEOUT_S=60
 ```
 
@@ -443,7 +448,7 @@ STORAGE_DRIVE_TIMEOUT_S=60
 | `STORAGE_CSV_AUTO_EXPORT` | `false` | Regenerate the combined detection CSV every 60 s. |
 | `STORAGE_EXPORT_ON_SHUTDOWN` | `true` | Regenerate the combined detection CSV during a graceful stop. |
 | `STORAGE_MIN_FREE_GB` | `5` | Evidence writes fail below this free-space floor; `0` disables. |
-| `STORAGE_DRIVE_ENABLED` | `false` | Copy stored detection evidence to Google Drive, verify it and then delete the local file. Requires the `drive` extra. |
+| `STORAGE_DRIVE_ENABLED` | `false` | Copy stored detection evidence to Google Drive and verify it. Local deletion happens only when `STORAGE_DRIVE_DELETE_LOCAL=true`. Requires the `drive` extra. |
 | `STORAGE_DRIVE_CREDENTIALS_FILE` | `{data_dir}/credentials/google_oauth_client.json` | Desktop OAuth client JSON. Never commit it. |
 | `STORAGE_DRIVE_TOKEN_FILE` | `{data_dir}/credentials/google_token.json` | Authorized refresh token, written with mode `0600` where possible. Never commit it. |
 | `STORAGE_DRIVE_ROOT_FOLDER_ID` | empty | `INGRAV_ARCHIVE` folder id from `ingrav-drive init`; required when enabled. |
@@ -454,7 +459,7 @@ STORAGE_DRIVE_TIMEOUT_S=60
 | `STORAGE_DRIVE_LEASE_S` | `300` | Upload lease; an expired lease returns the row to `retry`. |
 | `STORAGE_DRIVE_BACKOFF_BASE_S` | `15` | Exponential retry base in seconds. |
 | `STORAGE_DRIVE_BACKOFF_MAX_S` | `3600` | Retry ceiling; must be ≥ the base. |
-| `STORAGE_DRIVE_DELETE_LOCAL` | `true` | Delete the local file only after the remote copy is verified. Set `false` to keep a local mirror. |
+| `STORAGE_DRIVE_DELETE_LOCAL` | `false` | Delete the local file only after the remote copy is verified. Opt in with `true` only after live upload, checksum, retry and restart validation; `false` keeps a local mirror. |
 | `STORAGE_DRIVE_TIMEOUT_S` | `60` | Drive HTTP timeout; must be > 0. |
 
 Detection evidence layout (one folder, flat plural class folders):
@@ -488,9 +493,12 @@ file.
 
 `STORAGE_DRIVE_ENABLED=true` turns the local detection folders into a staging
 area. Each stored detection crop is queued in the SQLite `archive_outbox`,
-uploaded by a bounded background worker, verified against Drive metadata, and
-only then removed from local disk. SQLite keeps the evidence row, its global
-`EV-` id, class, camera, track id, checksum and archive state.
+uploaded by a bounded background worker and verified against Drive metadata.
+SQLite keeps the evidence row, its global `EV-` id, class, camera, track id,
+checksum and archive state. Local deletion is **opt-in**: with the default
+`STORAGE_DRIVE_DELETE_LOCAL=false` the verified local file is kept as a mirror.
+Set it to `true` only after the validation sequence below has passed on the
+target account and host.
 
 First-run setup (one time):
 
@@ -499,19 +507,22 @@ First-run setup (one time):
 ```
 
 `setup.sh` installs the optional `drive` extra, runs desktop OAuth, creates or
-verifies `INGRAV_ARCHIVE` and its class folders, performs a small write test per
-class, and writes `STORAGE_DRIVE_ENABLED=true`, the root folder id and the
-credential/token paths into `.env`. It is safe to rerun: an existing token and
-root are reused. Useful flags are `--reauth` (renew OAuth), `--reinit`
-(re-check folders and repeat the write test), `--no-browser` (headless host),
-`--skip-write-test` and `--no-install`.
+verifies `INGRAV_ARCHIVE` and one folder per configured detection class,
+performs a small write test per class, and writes `STORAGE_DRIVE_ENABLED=true`,
+the root folder id and the credential/token paths into `.env`. The class set
+comes from the enabled cameras' `detector.classes` in `config/cameras.yaml`,
+which resolves `DETECTION_CLASSES` from `.env`; adding a class there adds its
+folder. It is safe to rerun: an existing token and root are reused. Useful
+flags are `--reauth` (renew OAuth), `--reinit` (re-check folders and repeat the
+write test), `--no-browser` (headless host), `--skip-write-test` and
+`--no-install`.
 
 The manual sequence remains available if the script is not suitable:
 
 ```bash
 pip install -e '.[drive]'
 ingrav-drive auth     # desktop OAuth; token is written outside Git
-ingrav-drive init     # create INGRAV_ARCHIVE and class folders, self-test writes
+ingrav-drive init     # create INGRAV_ARCHIVE and one folder per configured class
 # copy the printed STORAGE_DRIVE_ROOT_FOLDER_ID into .env
 # set STORAGE_DRIVE_ENABLED=true, then restart the engine
 ```
@@ -521,15 +532,21 @@ Drive layout:
 ```
 INGRAV_ARCHIVE/
 ├── detections/
-│   ├── cars/
-│   ├── trucks/
-│   ├── buses/
-│   └── <custom-or-unknown>/
+│   ├── cars/          # detector class "car"
+│   ├── trucks/        # detector class "truck"
+│   ├── buses/         # detector class "bus"
+│   └── <class>/       # any other configured/custom class
 ├── records/<INV-...>/
 └── exports/
 ```
 
-The class folders mirror the local plural names; the model's canonical singular
+The class folders follow the configured detector vocabulary
+(`DETECTION_CLASSES`, or each enabled camera's `detector.classes`): known
+classes use their plural folder (`truck` → `trucks`, `car` → `cars`), a custom
+class keeps its safe name (`forklift` → `forklift`), and a missing/unsafe class
+becomes `unknown`. `ingrav-drive init` creates one folder per configured class;
+the uploader also creates a missing class folder on demand, so adding a class
+after setup still files its images correctly. The model's canonical singular
 class stays in SQLite. Remote filenames are the unique local filenames, and
 each file carries `ingrav_evidence_id`, `ingrav_sha256`, camera and record
 properties for duplicate-safe retries.
@@ -543,6 +560,24 @@ ingrav-drive drain --limit 100 # bounded manual upload with the same rules
 ingrav-drive retry             # return failed rows to the queue
 ingrav-drive enqueue           # backfill stored evidence that predates the archive
 ```
+
+All commands accept `--db PATH` to operate on a database other than
+`STORAGE_DB_PATH`; the override is applied before the store opens.
+
+Validation sequence, with deletion still disabled:
+
+1. `ingrav-drive status --remote` — account and `INGRAV_ARCHIVE` root match.
+2. `ingrav-drive enqueue` — stored evidence is queued once, with no duplicate
+   rows.
+3. `ingrav-drive drain --limit 20` — uploads report `uploaded`, `verified` and
+   `0 failed`; compare remote id, parent, name, size, MD5 and SHA-256 with the
+   local file. With deletion disabled the local file must still exist.
+4. Rerun `drain` — a retry adopts the existing Drive file instead of creating a
+   duplicate.
+5. Restart the worker or process and confirm the queue resumes from SQLite
+   without re-uploading verified rows.
+6. Only then set `STORAGE_DRIVE_DELETE_LOCAL=true` and repeat a small upload to
+   confirm a verified local file is removed exactly once.
 
 The archive uses the narrow
 `https://www.googleapis.com/auth/drive.file` scope. A local file is never

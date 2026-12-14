@@ -124,9 +124,29 @@ show_error_codes = true
 pretty = true
 
 [[tool.mypy.overrides]]
-module = ["psutil", "cactus", "ultralytics", "ultralytics.*", "rapidocr_onnxruntime"]
+module = ["psutil"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["google", "google.*", "google_auth_oauthlib", "google_auth_oauthlib.*", "googleapiclient", "googleapiclient.*", "httplib2"]
+# These backends are optional extras. Skip their bodies so the result is the
+# same whether they are installed locally or omitted in CI.
+module = [
+  "cactus",
+  "cactus.*",
+  "ultralytics",
+  "ultralytics.*",
+  "rapidocr_onnxruntime",
+  "fast_alpr",
+  "fast_alpr.*",
+  "open_image_models",
+  "open_image_models.*",
+  "fast_plate_ocr",
+  "fast_plate_ocr.*",
+]
 ignore_missing_imports = true
+follow_imports = "skip"
+
+[[tool.mypy.overrides]]
+module = ["google", "google.*", "google_auth_httplib2", "google_auth_oauthlib", "google_auth_oauthlib.*", "googleapiclient", "googleapiclient.*", "httplib2"]
+ignore_missing_imports = true
+follow_imports = "skip"

@@ -274,6 +274,7 @@ def test_shipped_topology_is_typed_and_review_only() -> None:
     cameras = load_cameras_config(repo / "config" / "cameras.yaml")
     assert cameras.multicamera is not None
     assert cameras.multicamera.association_mode == "review_only"
+    assert cameras.multicamera.visit_close_after_s == 21_600.0
     assert cameras.camera_network is not None
     assert [(edge.from_camera, edge.to_camera) for edge in cameras.camera_network.transitions] == [
         ("C01", "C03"),
@@ -320,6 +321,12 @@ overlap_groups:
 multicamera: {association_mode: automatic}
 """,
             "association_mode",
+        ),
+        (
+            """
+multicamera: {visit_close_after_s: -1}
+""",
+            "visit_close_after_s",
         ),
     ],
 )

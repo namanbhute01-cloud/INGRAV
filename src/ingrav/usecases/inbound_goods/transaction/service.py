@@ -525,6 +525,8 @@ class InboundGoodsService:
     def close(self, record_id: str, *, actor: str | None = None) -> Record:
         """Close the record, derive status, then write the evidence manifest."""
         record = self.load(record_id)
+        if record.state == CLOSED_STATE:
+            return record
         status = close_status(record.doc)
         self._update_doc(
             record_id,

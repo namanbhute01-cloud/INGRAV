@@ -31,9 +31,10 @@ def _setup(
     *,
     delete_local: bool = True,
     delete_file: Callable[[Path], None] | None = None,
+    class_name: str = "truck",
 ) -> tuple[RecordStore, object, OutboxClass, FakeDriveGateway, ArchiveService]:
     store = RecordStore(tmp_path / "site.db")
-    evidence = capture_detection(store, tmp_path / "events")
+    evidence = capture_detection(store, tmp_path / "events", class_name=class_name)
     outbox = ArchiveOutbox(store)
     assert outbox.enqueue(evidence.evidence_id, now=BASE) is not None
     gateway = FakeDriveGateway()
@@ -333,5 +334,30 @@ def test_standard_layout_creates_every_class_folder(tmp_path: Path) -> None:
             )
         assert gateway.folder_path(folders["records"]) == ("INGRAV_ARCHIVE", "records")
         assert gateway.folder_path(folders["exports"]) == ("INGRAV_ARCHIVE", "exports")
+    finally:
+        store.close()
+
+
+def test_configured_layout_and_upload_use_a_custom_class_folder(tmp_path: Path) -> None:
+    store, _evidence, outbox, gateway, service = _setup(tmp_path, class_name="forklift")
+    try:
+        folders = service.ensure_standard_folders(class_names=["car", "truck", "forklift"])
+        assert set(folders).issuperset({"cars", "trucks", "forklift"})
+        assert "motorcycles" not in folders
+        assert gateway.folder_path(folders["forklift"]) == (
+            "INGRAV_ARCHIVE",
+            "detections",
+            "forklift",
+        )
+
+        outcome = service.process(_claim(outbox), now=BASE)
+
+        assert outcome.status is ArchiveStatus.LOCAL_DELETED
+        upload = gateway.uploads[0]
+        assert gateway.folder_path(str(upload["parent_id"])) == (
+            "INGRAV_ARCHIVE",
+            "detections",
+            "forklift",
+        )
     finally:
         store.close()

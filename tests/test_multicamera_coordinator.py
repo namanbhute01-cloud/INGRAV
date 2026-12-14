@@ -34,6 +34,7 @@ class _Inbound:
     def __init__(self) -> None:
         self.created: list[dict[str, Any]] = []
         self.cameras: list[tuple[str, dict[str, Any]]] = []
+        self.closed: list[tuple[str, str | None]] = []
         self._sequence = 0
 
     def create(self, **kwargs: Any) -> SimpleNamespace:
@@ -43,6 +44,10 @@ class _Inbound:
 
     def set_camera(self, record_id: str, **kwargs: Any) -> None:
         self.cameras.append((record_id, kwargs))
+
+    def close(self, record_id: str, *, actor: str | None = None) -> SimpleNamespace:
+        self.closed.append((record_id, actor))
+        return SimpleNamespace(record_id=record_id)
 
 
 def _tracklet(
@@ -72,6 +77,7 @@ def _coordinator(
     tmp_path,
     *,
     mode: AssociationMode = AssociationMode.REVIEW_ONLY,
+    visit_close_after_s: float = 0.0,
 ) -> tuple[
     RecordStore,
     MultiCameraCoordinator,
@@ -95,6 +101,7 @@ def _coordinator(
         association=AssociationService(topology, AssociationPolicy(mode=mode)),
         inbound=inbound,  # type: ignore[arg-type]
         camera_roles=ROLES,
+        visit_close_after_s=visit_close_after_s,
     )
     return store, coordinator, journal, visits, candidates, inbound
 
@@ -329,5 +336,42 @@ def test_accept_requires_a_pending_candidate(tmp_path) -> None:
             coordinator.accept_candidate(candidate.candidate_id)
         with pytest.raises(KeyError):
             coordinator.accept_candidate(99999)
+    finally:
+        store.close()
+
+
+def test_close_stale_closes_only_timed_out_visits(tmp_path) -> None:
+    store, coordinator, journal, visits, _, inbound = _coordinator(
+        tmp_path, visit_close_after_s=60.0
+    )
+    try:
+        old = _tracklet("TRK-OLD", "C01", start=-3600)
+        recent = _tracklet("TRK-NEW", "C01", start=0)
+        journal.record([old, recent])
+        old_visit = coordinator.on_closed([old])[0]
+        recent_visit = coordinator.on_closed([recent])[0]
+
+        closed = coordinator.close_stale(now=BASE + timedelta(seconds=30))
+
+        assert [visit.visit_id for visit in closed] == [old_visit.visit_id]
+        assert visits.get(old_visit.visit_id).status == "closed"  # type: ignore[union-attr]
+        assert visits.get(recent_visit.visit_id).status == "open"  # type: ignore[union-attr]
+        assert inbound.closed == [(old_visit.record_id, "auto_timeout")]
+        assert coordinator.close_stale(now=BASE + timedelta(seconds=30)) == ()
+        assert coordinator.health()["visits_closed_auto"] == 1
+    finally:
+        store.close()
+
+
+def test_close_stale_is_disabled_by_default(tmp_path) -> None:
+    store, coordinator, journal, visits, _, inbound = _coordinator(tmp_path)
+    try:
+        old = _tracklet("TRK-OLD", "C01", start=-3600)
+        journal.record([old])
+        visit = coordinator.on_closed([old])[0]
+        assert coordinator.visit_close_after_s == 0.0
+        assert coordinator.close_stale(now=BASE + timedelta(days=1)) == ()
+        assert visits.get(visit.visit_id).status == "open"  # type: ignore[union-attr]
+        assert inbound.closed == []
     finally:
         store.close()

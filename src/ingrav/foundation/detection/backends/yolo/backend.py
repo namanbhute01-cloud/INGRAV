@@ -96,7 +96,7 @@ class YoloBackend(DetectionBackend):
             return
         try:
             import ultralytics
-            from ultralytics import YOLO  # type: ignore[attr-defined]
+            from ultralytics import YOLO
         except ImportError as exc:  # pragma: no cover - depends on optional extra
             raise BackendUnavailableError(
                 'ultralytics is not installed; run pip install -e ".[detect]"'

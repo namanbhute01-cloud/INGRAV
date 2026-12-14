@@ -65,7 +65,7 @@ Principles:
 | “Module 03 owns `vehicle_events`, `material_records`.” | Rejected. Storage owns generic entities; `inbound_visit` is a use-case document. |
 | “`CAMERAS=01,02` and `INGRAV_PROFILE` are the current contract.” | Not implemented. One camera block is active today; more cameras are added by extending `config/cameras.yaml`. |
 | “Evidence folders are `vehicle/`, `number_plate/`.” | Rejected. Storage uses a generic `role` supplied by the use case (`gate_front`, `side_view`, `plate`, …). |
-| “Detections are always persisted.” | Policy is `all` by default; the live engine does not yet link detections to records because zone events are not implemented. `events_only` remains available for record-linked-only capture. |
+| “Detections are always persisted.” | Policy is `all` by default; the live engine does not yet attach a `record_id` to detections because zone events are not wired. Closed gate-entry truck tracklets do create `inbound_visit` records automatically. `events_only` remains available for record-linked-only capture. |
 | “A separate `IdService` class exists.” | The allocation API exists on `RecordStore`; extracting a service is a target. |
 
 ---
@@ -104,7 +104,7 @@ per-camera LiveDetectionWorker (Module 02 backend on padded ROI crop)
 web preview, ANPR worker (when enabled), health
 ```
 
-**Module 03 persists live detections; zone events are not wired yet**
+**Module 03 persists live detections; gate tracklets create visits automatically**
 
 ```
 RecordStore ── records · log · snapshots · detections · model runs · tracklets · visits
@@ -117,7 +117,9 @@ InboundGoodsService ── record lifecycle, checklist, CSV/receipts
         └── ingrav-inbound CLI (create / verify / evidence / close / export)
 ```
 
-The target pipeline adds zone events, record assembly from events and a single storage writer. Until that exists, no live event claims to be in the record store.
+The target pipeline still adds zone events and detection-to-record links; the
+current tracklet path creates and updates visits without claiming that every
+live detection belongs to a record.
 
 ---
 
@@ -923,14 +925,14 @@ Rollback remains the `pre-restructure` tag; every stage is intended to be a smal
 | R2 | Module 01 sources and reader | **Done for OpenCV, RTSP/file/webcam/image_dir/url/push**; PyAV/record/probe CLI open. |
 | R3 | Module 02 registry/backends/pipeline | **Done for YOLO/Mirage/fake + registry selection; frame gate, model loader and the shared detection service are in place**; hot reload open. |
 | R4 | Module 03 schema/evidence/exporters/CLI | **Done for records, evidence, detections, model runs, CSV/receipt/CLI and the optional Drive archive outbox/worker/CLI**; retention/backup open. |
-| R5 | Foundation-only end-to-end + storage ports in web | **Done for live detection**: bounded Module 03 worker, flat plural class folders, combined CSV, schema v2; zone-event links open. |
-| R6 | Capabilities re-homed | ANPR and IoU tracking **done**; zone events **not done**; `cargo_inspection/` is an inert skeleton. |
-| R7 | Inbound-goods v0 | Record lifecycle, verification, evidence and exports **done**; event-driven creation/operator UI **not done**. |
+| R5 | Foundation-only end-to-end + storage ports in web | **Done for live detection**: bounded Module 03 worker, flat plural class folders, combined CSV, schema v2; detection-to-record links and zone events open. |
+| R6 | Capabilities re-homed | ANPR and IoU tracking **done**; zone events **not done** (`ZoneTracker` exists but is not wired); `cargo_inspection/` is an inert skeleton. |
+| R7 | Inbound-goods v0 | Record lifecycle, verification, evidence and exports **done**; automatic creation from closed gate-entry truck tracklets **done**; zone-event creation and operator review UI **not done**. |
 | R8+ | Cargo, PO/weighbridge rules, hardware adaptivity, hardening | Not started. |
 
 ### 18.1 Next concrete steps
 
-1. Implement `capabilities/zone_events` (enter/exit/confirm, dedup, best frame) against `TrackedDetection`.
+1. Implement `capabilities/zone_events` (enter/exit/confirm, dedup, best frame) against `TrackedDetection`; the gate tracklet path already creates visits.
 2. Wire zone events to `InboundGoodsService` and attach `record_id` to live detections; the default `all` policy already saves them, and `events_only` becomes useful once linking exists.
 3. Add retention, backup/restore and the remaining `storage verify/sweep` CLI commands; move from the single recorder worker to a shared outbox if a second writer appears.
 4. Add `tests` for the real RTSP path and accurate ANPR only when owner clips/credentials exist.

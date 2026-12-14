@@ -252,9 +252,11 @@ model runs. Orderly shutdown is bounded (10 s).
 | `events_only` | Only detections with a `record_id` are persisted. |
 | `off` | No detection rows and no detection images. |
 
-Detection never creates an inbound record. `events_only` intentionally stores
-nothing while zone events have not linked a record; the default `all` saves
-every accepted detection.
+Detection never creates an inbound record by itself. A closed gate-entry truck
+tracklet does create one visit through `TrackletRecorder` and
+`MultiCameraCoordinator`; zone events are still not wired, so detections carry
+no `record_id` yet. `events_only` therefore stores nothing, while the default
+`all` saves every accepted detection.
 
 ### 4.2 Image policy — `STORAGE_DETECTION_IMAGE_MODE`
 
@@ -310,6 +312,14 @@ so an uncertain upload is adopted instead of duplicated. `verified` rows are
 re-cleaned on later cycles, which makes a failed local deletion recoverable.
 `STORAGE_DRIVE_DELETE_LOCAL=false` stops at `verified` and keeps a local
 mirror.
+
+The Drive layout mirrors the local class grouping: `detections/{class}/`,
+`records/{INV-...}/` and `exports/`. `ingrav-drive init` creates one class
+folder per configured detector class (`DETECTION_CLASSES` or the enabled
+cameras' `detector.classes`): `truck` → `trucks`, `car` → `cars`, and a custom
+class keeps its safe name. The uploader resolves the folder from each evidence
+row's class and creates a missing folder on demand, so a newly added class is
+filed correctly even if `init` was not rerun.
 
 The worker is independent of inference, camera readers and the detection
 storage worker. SQLite remains the metadata source of truth; the Drive copy is
@@ -414,7 +424,7 @@ All values are read once at start-up by `runtime/storage_config.py`:
 | `STORAGE_DRIVE_LEASE_S` | `300` | > 0 |
 | `STORAGE_DRIVE_BACKOFF_BASE_S` | `15` | > 0 |
 | `STORAGE_DRIVE_BACKOFF_MAX_S` | `3600` | ≥ base |
-| `STORAGE_DRIVE_DELETE_LOCAL` | `true` | boolean; delete only after verification |
+| `STORAGE_DRIVE_DELETE_LOCAL` | `false` | boolean; opt-in deletion, only after verification |
 | `STORAGE_DRIVE_TIMEOUT_S` | `60` | > 0 |
 
 Unknown values raise `StorageConfigError` naming the variable; values are never
@@ -517,12 +527,15 @@ confirm every `evidence_status=stored` row has a non-empty `evidence_path` and
 
 ## 8. Current limitations
 
-- Zone events do not yet create/link `inbound_visit` records; `events_only`
-  persistence needs that integration, while the default `all` stores
-  unassigned detections.
+- Zone events are not wired, so detections do not yet carry a `record_id`;
+  `events_only` persistence still needs that link, while the default `all`
+  stores unassigned detections. Automatic `inbound_visit` creation is provided
+  by closed gate-entry truck tracklets, not by zone events.
 - Retention, purge and backup/restore API are not implemented.
-- The Drive archive is implemented but not yet validated against a live Google
-  Cloud project or owner footage; `auth`/`init` require a Desktop OAuth client.
+- The Drive archive is validated against a live Google Cloud project (upload,
+  remote id/parent/name/size/MD5/SHA-256 verification, retry and worker
+  restart); owner-footage archive throughput remains unmeasured.
+  `auth`/`init` require a Desktop OAuth client.
 - A verified local deletion is irreversible locally; the verified Drive copy is
   the permanent archive. `STORAGE_DRIVE_DELETE_LOCAL=false` keeps a mirror.
 - Drive `trash` is used only by the `ingrav-drive init` write test; normal

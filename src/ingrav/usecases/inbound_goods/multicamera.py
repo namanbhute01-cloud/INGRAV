@@ -24,8 +24,9 @@ silently merged.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from ingrav.capabilities.tracking.association import (
     AssociationMode,
@@ -33,8 +34,9 @@ from ingrav.capabilities.tracking.association import (
     VehicleTracklet,
 )
 from ingrav.capabilities.tracking.journal import TrackletJournal
+from ingrav.contracts.records import require_aware
 from ingrav.contracts.taxonomy import class_directory_name
-from ingrav.foundation.storage.database.records import StorageError
+from ingrav.foundation.storage.database.records import StorageError, utc_now
 from ingrav.foundation.storage.database.visits import (
     AssociationCandidateRepository,
     AssociationCandidateRow,
@@ -64,7 +66,10 @@ class MultiCameraCoordinator:
         inbound: InboundGoodsService,
         camera_roles: Mapping[str, str],
         gate_role: str = "gate_entry",
+        visit_close_after_s: float = 0.0,
     ) -> None:
+        if visit_close_after_s < 0:
+            raise ValueError("visit_close_after_s must be >= 0")
         self._visits = visits
         self._candidates = candidates
         self._journal = journal
@@ -72,10 +77,19 @@ class MultiCameraCoordinator:
         self._inbound = inbound
         self._camera_roles = dict(camera_roles)
         self._gate_role = gate_role
+        self._visit_close_after_s = float(visit_close_after_s)
+        self._closed_auto = 0
+        # Serialise visit creation/linking with timeout closure so a stale
+        # snapshot cannot close a visit that just received another camera.
+        self._lifecycle_lock = threading.Lock()
 
     @property
     def gate_role(self) -> str:
         return self._gate_role
+
+    @property
+    def visit_close_after_s(self) -> float:
+        return self._visit_close_after_s
 
     def camera_role(self, camera_id: str) -> str | None:
         return self._camera_roles.get(camera_id)
@@ -91,78 +105,118 @@ class MultiCameraCoordinator:
         Gate tracklets are handled first so a later camera closed in the same
         batch can see the visit immediately.
         """
-        ordered = sorted(
-            tracklets,
-            key=lambda item: 0 if self._camera_roles.get(item.camera_id) == self._gate_role else 1,
-        )
-        touched: list[VisitRow] = []
-        for tracklet in ordered:
-            if self._visits.for_tracklet(tracklet.tracklet_id) is not None:
-                continue
-            role = self._camera_roles.get(tracklet.camera_id)
-            if role is None:
-                LOGGER.warning(
-                    "Tracklet has no configured camera role; it stays unlinked: camera=%s",
-                    tracklet.camera_id,
-                )
-                continue
-            if role == self._gate_role:
-                if class_directory_name(tracklet.vehicle_class) != GATE_ENTRY_CLASS:
-                    LOGGER.info(
-                        "Gate tracklet is not an inbound goods class; no transaction: "
-                        "camera=%s class=%s",
+        with self._lifecycle_lock:
+            ordered = sorted(
+                tracklets,
+                key=lambda item: (
+                    0 if self._camera_roles.get(item.camera_id) == self._gate_role else 1
+                ),
+            )
+            touched: list[VisitRow] = []
+            for tracklet in ordered:
+                if self._visits.for_tracklet(tracklet.tracklet_id) is not None:
+                    continue
+                role = self._camera_roles.get(tracklet.camera_id)
+                if role is None:
+                    LOGGER.warning(
+                        "Tracklet has no configured camera role; it stays unlinked: camera=%s",
                         tracklet.camera_id,
-                        tracklet.vehicle_class,
                     )
                     continue
-                touched.append(self._create_visit(tracklet))
-            else:
-                visit = self._suggest(tracklet, role=role)
-                if visit is not None:
-                    touched.append(visit)
-        return tuple(touched)
+                if role == self._gate_role:
+                    if class_directory_name(tracklet.vehicle_class) != GATE_ENTRY_CLASS:
+                        LOGGER.info(
+                            "Gate tracklet is not an inbound goods class; no transaction: "
+                            "camera=%s class=%s",
+                            tracklet.camera_id,
+                            tracklet.vehicle_class,
+                        )
+                        continue
+                    touched.append(self._create_visit(tracklet))
+                else:
+                    visit = self._suggest(tracklet, role=role)
+                    if visit is not None:
+                        touched.append(visit)
+            return tuple(touched)
+
+    def close_stale(self, *, now: datetime | None = None) -> tuple[VisitRow, ...]:
+        """Close open visits idle for ``visit_close_after_s``.
+
+        Closure is administrative, not a verification: the record is closed
+        with its checklist-derived status and its exit time stays unknown.
+        Disabled when ``visit_close_after_s`` is zero.
+        """
+        if self._visit_close_after_s <= 0:
+            return ()
+        when = now or utc_now()
+        require_aware(when, "MultiCameraCoordinator.close_stale(now)")
+        cutoff = when - timedelta(seconds=self._visit_close_after_s)
+        closed: list[VisitRow] = []
+        with self._lifecycle_lock:
+            for visit in self._visits.open_visits(limit=1_000):
+                if visit.last_seen > cutoff:
+                    continue
+                try:
+                    self._inbound.close(visit.record_id, actor="auto_timeout")
+                    row = self._visits.close(visit.visit_id, now=when)
+                except Exception as exc:
+                    LOGGER.warning(
+                        "Visit timeout close failed: visit=%s error=%s",
+                        visit.visit_id,
+                        type(exc).__name__,
+                    )
+                    continue
+                closed.append(row)
+                self._closed_auto += 1
+                LOGGER.info(
+                    "Visit closed after idle timeout: visit=%s record=%s",
+                    row.visit_id,
+                    row.record_id,
+                )
+        return tuple(closed)
 
     def accept_candidate(self, candidate_id: int, *, actor: str | None = None) -> VisitRow:
         """Operator decision: link the new tracklet to the candidate's visit."""
-        candidate = self._candidates.get(candidate_id)
-        if candidate is None:
-            raise KeyError(candidate_id)
-        if candidate.status != "pending":
-            raise ValueError(f"candidate is not pending: {candidate_id}")
-        tracklet = self._tracklet(candidate.new_tracklet_id)
-        role = self._camera_roles.get(tracklet.camera_id)
-        if role is None:
-            raise ValueError(f"camera has no configured role: {tracklet.camera_id}")
-        prior_visit = self._visit_for_prior(candidate)
-        if prior_visit is None:
-            raise ValueError("prior tracklet has no visit; the candidate cannot be accepted")
+        with self._lifecycle_lock:
+            candidate = self._candidates.get(candidate_id)
+            if candidate is None:
+                raise KeyError(candidate_id)
+            if candidate.status != "pending":
+                raise ValueError(f"candidate is not pending: {candidate_id}")
+            tracklet = self._tracklet(candidate.new_tracklet_id)
+            role = self._camera_roles.get(tracklet.camera_id)
+            if role is None:
+                raise ValueError(f"camera has no configured role: {tracklet.camera_id}")
+            prior_visit = self._visit_for_prior(candidate)
+            if prior_visit is None:
+                raise ValueError("prior tracklet has no visit; the candidate cannot be accepted")
 
-        existing = self._visits.for_tracklet(tracklet.tracklet_id)
-        if existing is not None and existing.visit_id != prior_visit.visit_id:
-            raise StorageError("new tracklet is already linked to another visit")
+            existing = self._visits.for_tracklet(tracklet.tracklet_id)
+            if existing is not None and existing.visit_id != prior_visit.visit_id:
+                raise StorageError("new tracklet is already linked to another visit")
 
-        linked = self._visits.add_tracklet(
-            prior_visit.visit_id,
-            tracklet.tracklet_id,
-            tracklet.camera_id,
-            link_status="accepted",
-            linked_at=tracklet.last_seen,
-        )
-        if linked.visit_id != prior_visit.visit_id:  # pragma: no cover - repository guard
-            raise StorageError("tracklet linked to an unexpected visit")
-        self._candidates.decide(candidate_id, "accepted", actor=actor)
-        self._candidates.reject_others(
-            tracklet.tracklet_id,
-            keep_candidate_id=candidate_id,
-            actor=actor,
-        )
-        self._inbound.set_camera(
-            prior_visit.record_id,
-            role=role,
-            camera_id=tracklet.camera_id,
-            captured_at=tracklet.first_seen,
-        )
-        visit = self._visits.touch(prior_visit.visit_id, tracklet.last_seen)
+            linked = self._visits.add_tracklet(
+                prior_visit.visit_id,
+                tracklet.tracklet_id,
+                tracklet.camera_id,
+                link_status="accepted",
+                linked_at=tracklet.last_seen,
+            )
+            if linked.visit_id != prior_visit.visit_id:  # pragma: no cover - repository guard
+                raise StorageError("tracklet linked to an unexpected visit")
+            self._candidates.decide(candidate_id, "accepted", actor=actor)
+            self._candidates.reject_others(
+                tracklet.tracklet_id,
+                keep_candidate_id=candidate_id,
+                actor=actor,
+            )
+            self._inbound.set_camera(
+                prior_visit.record_id,
+                role=role,
+                camera_id=tracklet.camera_id,
+                captured_at=tracklet.first_seen,
+            )
+            visit = self._visits.touch(prior_visit.visit_id, tracklet.last_seen)
         LOGGER.info(
             "Candidate accepted: visit=%s camera=%s tracklet=%s",
             visit.visit_id,
@@ -288,6 +342,8 @@ class MultiCameraCoordinator:
             "visits_total": self._visits.count(),
             "candidates_pending": self._candidates.count(status="pending"),
             "candidates_auto": self._candidates.count(status="auto"),
+            "visits_closed_auto": self._closed_auto,
+            "visit_close_after_s": self._visit_close_after_s,
         }
 
 

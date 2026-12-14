@@ -25,6 +25,8 @@ def drive_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("STORAGE_DRIVE_ENABLED", "true")
     monkeypatch.setenv("STORAGE_DRIVE_ROOT_FOLDER_ID", "drive-root")
     monkeypatch.setenv("STORAGE_DRIVE_ACCOUNT_EMAIL", DRIVE_ACCOUNT)
+    # Exercise the explicit opt-in used after live verification.
+    monkeypatch.setenv("STORAGE_DRIVE_DELETE_LOCAL", "true")
     return tmp_path
 
 
@@ -65,6 +67,24 @@ def test_status_reports_queue_and_configuration(
     assert payload["outbox"] == {"pending": 1}
     assert payload["verified"] == 0
     assert payload["oldest_awaiting"][0]["state"] == "pending"  # type: ignore[index]
+
+
+def test_db_flag_overrides_configured_database(
+    drive_env: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    other_db = drive_env / "other.db"
+    store = RecordStore(other_db)
+    try:
+        evidence = capture_detection(store, drive_env / "other-events")
+        ArchiveOutbox(store).enqueue(evidence.evidence_id, now=BASE)
+    finally:
+        store.close()
+    gateway = _gateway()
+
+    assert main(["status", "--db", str(other_db)], gateway_factory=lambda _config: gateway) == 0
+
+    payload = _json(capsys)
+    assert payload["outbox"] == {"pending": 1}
 
 
 def test_status_remote_checks_account_and_root(
@@ -174,6 +194,67 @@ def test_init_write_test_uploads_and_trashes_a_sample_per_class(
     assert set(payload["write_test"].values()) == {"ok"}
     assert len(gateway.uploads) == len(payload["write_test"])
     assert set(gateway.trashed) == {str(upload["file_id"]) for upload in gateway.uploads}
+
+
+def test_init_creates_one_folder_per_configured_detection_class(
+    drive_env: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("STORAGE_DRIVE_ENABLED", "false")
+    monkeypatch.delenv("STORAGE_DRIVE_ROOT_FOLDER_ID")
+    monkeypatch.setenv("DETECTION_CLASSES", "car,truck,forklift")
+    gateway = FakeDriveGateway()
+
+    assert main(["init"], gateway_factory=lambda _config: gateway) == 0
+
+    payload = _json(capsys)
+    assert payload["class_folders"] == ["cars", "forklift", "trucks"]
+    folders = payload["folders"]
+    for class_name in ("cars", "forklift", "trucks"):
+        assert gateway.folder_path(folders[class_name]) == (
+            "INGRAV_ARCHIVE",
+            "detections",
+            class_name,
+        )
+    assert "motorcycles" not in folders
+    assert set(payload["write_test"]) == {"cars", "forklift", "trucks"}
+    assert len(gateway.uploads) == 3
+
+
+def test_init_reads_detection_classes_from_camera_config(
+    drive_env: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("STORAGE_DRIVE_ENABLED", "false")
+    monkeypatch.delenv("STORAGE_DRIVE_ROOT_FOLDER_ID")
+    monkeypatch.delenv("DETECTION_CLASSES", raising=False)
+    config_dir = drive_env / "config"
+    config_dir.mkdir()
+    (config_dir / "cameras.yaml").write_text(
+        """
+cameras:
+  - id: C01
+    name: Gate
+    source: {type: file, url: data/samples/sample.mp4}
+    detector: {backend: fake, classes: [car, truck, forklift]}
+    default_roi: {x: 0.1, y: 0.1, w: 0.5, h: 0.5}
+""",
+        encoding="utf-8",
+    )
+    gateway = FakeDriveGateway()
+
+    assert main(["init", "--skip-write-test"], gateway_factory=lambda _config: gateway) == 0
+
+    payload = _json(capsys)
+    assert payload["class_folders"] == ["cars", "forklift", "trucks"]
+    assert payload["write_test"] == {}
+    assert gateway.folder_path(payload["folders"]["forklift"]) == (
+        "INGRAV_ARCHIVE",
+        "detections",
+        "forklift",
+    )
 
 
 def test_retry_requeues_failed_rows(drive_env: Path, capsys: pytest.CaptureFixture[str]) -> None:

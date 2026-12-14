@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import pytest
 
 from ingrav.contracts.records import EvidenceFile, EvidenceStatus
+from ingrav.contracts.taxonomy import detection_folder_names
 from ingrav.foundation.storage.archive.layout import (
     DETECTION_CLASS_FOLDERS,
     evidence_folder_parts,
@@ -113,3 +114,18 @@ def test_standard_class_folders_are_unique_and_plural() -> None:
     assert sorted(DETECTION_CLASS_FOLDERS) == list(DETECTION_CLASS_FOLDERS)
     assert set(DETECTION_CLASS_FOLDERS).issuperset({"cars", "trucks", "buses"})
     assert len(set(DETECTION_CLASS_FOLDERS)) == len(DETECTION_CLASS_FOLDERS)
+
+
+def test_configured_class_folders_follow_the_detector_vocabulary() -> None:
+    assert detection_folder_names(["car", "truck", "forklift"]) == (
+        "cars",
+        "forklift",
+        "trucks",
+    )
+    assert detection_folder_names(["lorry", "coach", "SUV"]) == (
+        "buses",
+        "cars",
+        "trucks",
+    )
+    assert detection_folder_names("car, truck,forklift") == ("cars", "forklift", "trucks")
+    assert detection_folder_names(None) == DETECTION_CLASS_FOLDERS

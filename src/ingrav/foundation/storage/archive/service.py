@@ -30,6 +30,7 @@ from pathlib import Path
 
 from ingrav.contracts.archive import ArchiveRecord, ArchiveStatus
 from ingrav.contracts.records import EvidenceFile, EvidenceStatus
+from ingrav.contracts.taxonomy import detection_folder_names
 from ingrav.foundation.storage.archive.drive import (
     DRIVE_FILE_SCOPE,
     DriveAuthError,
@@ -42,7 +43,6 @@ from ingrav.foundation.storage.archive.drive import (
 )
 from ingrav.foundation.storage.archive.layout import (
     ARCHIVE_ROOT_NAME,
-    DETECTION_CLASS_FOLDERS,
     DETECTIONS_FOLDER,
     EXPORTS_FOLDER,
     RECORDS_FOLDER,
@@ -86,21 +86,24 @@ def ensure_archive_layout(
     gateway: DriveGateway,
     root_folder_id: str,
     *,
+    class_names: Iterable[str] | None = None,
     include_records: bool = True,
     include_exports: bool = True,
 ) -> dict[str, str]:
     """Create the archive root's standard folders and return their ids.
 
-    Detection class folders mirror the local plural names.  ``records`` and
-    ``exports`` are reserved so an operator can find future artefacts in one
-    predictable tree.
+    Detection class folders mirror the local plural names.  ``class_names``
+    follows the configured detector classes (``truck`` -> ``trucks``); ``None``
+    creates the built-in taxonomy folders.  Custom classes keep their safe
+    canonical name.  ``records`` and ``exports`` are reserved so an operator can
+    find future artefacts in one predictable tree.
     """
     if not root_folder_id.strip():
         raise ValueError("root_folder_id must not be blank")
     folders: dict[str, str] = {
         DETECTIONS_FOLDER: gateway.ensure_folder(DETECTIONS_FOLDER, root_folder_id)
     }
-    for class_name in DETECTION_CLASS_FOLDERS:
+    for class_name in detection_folder_names(class_names):
         folders[class_name] = gateway.ensure_folder(
             class_name,
             folders[DETECTIONS_FOLDER],
@@ -124,7 +127,7 @@ class ArchiveService:
         *,
         root_folder_id: str,
         expected_account_email: str = "datastorage846@gmail.com",
-        delete_local: bool = True,
+        delete_local: bool = False,
         max_attempts: int = 12,
         backoff_base_s: float = 15.0,
         backoff_max_s: float = 3600.0,
@@ -183,9 +186,15 @@ class ArchiveService:
         self._account_email = email
         return email
 
-    def ensure_standard_folders(self) -> dict[str, str]:
+    def ensure_standard_folders(
+        self, *, class_names: Iterable[str] | None = None
+    ) -> dict[str, str]:
         """Create every standard archive folder under the configured root."""
-        return ensure_archive_layout(self.gateway, self.root_folder_id)
+        return ensure_archive_layout(
+            self.gateway,
+            self.root_folder_id,
+            class_names=class_names,
+        )
 
     def _folder_id(self, parts: Iterable[str]) -> str:
         """Find or create a folder path below the archive root, with a small cache."""
