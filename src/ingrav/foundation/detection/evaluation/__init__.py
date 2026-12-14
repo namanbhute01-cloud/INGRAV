@@ -33,6 +33,12 @@ from ingrav.foundation.detection.evaluation.runner import (
     load_image_samples,
     run_benchmark,
 )
+from ingrav.foundation.detection.evaluation.splits import (
+    MANIFEST_NAME,
+    SplitVerification,
+    freeze_test_split,
+    verify_test_split,
+)
 from ingrav.foundation.detection.evaluation.vehicle_eval import (
     EvaluationError,
     VehicleEvaluationReport,
@@ -40,6 +46,7 @@ from ingrav.foundation.detection.evaluation.vehicle_eval import (
 )
 
 __all__ = [
+    "MANIFEST_NAME",
     "AccuracyAccumulator",
     "AccuracyReport",
     "BackendRun",
@@ -54,9 +61,11 @@ __all__ = [
     "NativeValidation",
     "NativeValidationError",
     "ScenarioStats",
+    "SplitVerification",
     "VehicleEvaluationReport",
     "benchmark_backend",
     "evaluate_vehicle_dataset",
+    "freeze_test_split",
     "hardware_summary",
     "load_annotations",
     "load_classes",
@@ -67,4 +76,5 @@ __all__ = [
     "run_benchmark",
     "run_native_validation",
     "validate_dataset",
+    "verify_test_split",
 ]

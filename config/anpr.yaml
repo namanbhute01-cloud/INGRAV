@@ -26,6 +26,14 @@ anpr:
     backend: fast_plate_ocr
     variant: null
     min_conf: 0.30
+    # Optional confidence-gated cascade.  Set `fallback: rapidocr` (after
+    # installing the `anpr-rapid` extra) to consult a second engine only when
+    # this reading is empty, fails, or scores below `fallback_below`.  The two
+    # texts are never merged.  Provisional and unmeasured: keep null until an
+    # A/B run on labelled plate crops chooses a threshold.
+    fallback: null
+    fallback_below: 0.55
+    fallback_min_conf: 0.30
 
   search:
     vehicle_pad_pct: 0.05

@@ -43,6 +43,7 @@ cameras:
       h: 0.40
 """
 
+
 def write_config(
     tmp_path: Path,
     cameras: str = BASE_CAMERAS,

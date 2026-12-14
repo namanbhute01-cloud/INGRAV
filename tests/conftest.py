@@ -2,11 +2,29 @@
 
 from __future__ import annotations
 
+import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def _restore_environment() -> Iterator[None]:
+    """Keep ``load_env_file`` from leaking a developer ``.env`` between tests.
+
+    CLI tests call the real entrypoints, which load ``.env`` into ``os.environ``.
+    Without this snapshot, later config tests would see the developer's camera
+    source instead of the documented defaults and fail only in certain orders.
+    """
+    snapshot = dict(os.environ)
+    try:
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(snapshot)
 
 
 def write_test_clip(

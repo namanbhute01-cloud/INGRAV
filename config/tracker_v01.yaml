@@ -1,0 +1,24 @@
+# INGRAV local tracker v01 (per camera).
+#
+# This is INGRAV's own two-stage Kalman/IoU tracker, not Ultralytics ByteTrack
+# and not a wrapper around AGPL tracker code.  It is ByteTrack-inspired:
+# high-confidence detections are associated first, then lower-confidence
+# detections recover tracks that were missed.
+#
+# `track_buffer_frames` is counted in SAMPLED updates, not camera frames.
+# The live worker samples at 5 fps, so 15 samples is roughly 3 seconds, which
+# matches events.lost_timeout_s in config/cameras.yaml.  If sampling changes,
+# recompute this value (`lost_timeout_s * sample_fps`).
+#
+# All numeric values are provisional starting points.  They are not accuracy
+# claims and must be tuned against labelled site footage before changing the
+# model or tracker from `candidate`.
+
+kind: kalman_iou
+iou_threshold: 0.30
+low_iou_threshold: 0.20
+high_conf: 0.50
+new_track_threshold: 0.35
+track_buffer_frames: 15
+max_age_s: 120.0
+process_noise: 0.05

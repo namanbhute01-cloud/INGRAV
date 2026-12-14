@@ -21,12 +21,22 @@ from ingrav.foundation.storage.database.sqlite import (
     apply_app_migrations,
     connect_database,
 )
+from ingrav.foundation.storage.database.tracklets import TrackletRepository, TrackletRow
+from ingrav.foundation.storage.database.visits import (
+    AssociationCandidateRepository,
+    AssociationCandidateRow,
+    VisitRepository,
+    VisitRow,
+    VisitTrackletRow,
+)
 
 __all__ = [
     "CORE_MIGRATIONS",
     "DATABASE_FILENAME",
     "MIGRATIONS",
     "PLATE_MIGRATIONS",
+    "AssociationCandidateRepository",
+    "AssociationCandidateRow",
     "DetectionRepository",
     "DetectionRow",
     "Migration",
@@ -34,6 +44,11 @@ __all__ = [
     "ModelRunRepository",
     "RecordStore",
     "StorageError",
+    "TrackletRepository",
+    "TrackletRow",
+    "VisitRepository",
+    "VisitRow",
+    "VisitTrackletRow",
     "apply_app_migrations",
     "apply_migrations",
     "connect_database",

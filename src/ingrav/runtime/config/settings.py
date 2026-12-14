@@ -174,7 +174,7 @@ class DetectorConfig(BaseModel):
     )
     model: str = Field(default="models/weights/vehicle_yolo26n.pt", min_length=1)
     device: str = Field(default="auto", min_length=1)
-    tracker_cfg: str = Field(default="config/bytetrack_v01.yaml", min_length=1)
+    tracker_cfg: str = Field(default="config/tracker_v01.yaml", min_length=1)
     classes: list[str] = Field(default_factory=lambda: ["truck"], min_length=1)
     conf: float = Field(default=0.35, gt=0.0, lt=1.0)
     iou: float = Field(default=0.50, gt=0.0, le=1.0)
@@ -272,10 +272,75 @@ class CameraConfig(BaseModel):
     events: EventsConfig = Field(default_factory=EventsConfig)
     default_roi: ROIConfig
     plate: PlateConfig = Field(default_factory=PlateConfig)
-    role: str | None = Field(default=None, description="Semantic role of this camera (e.g. gate_entry, side_view, rear_view, weighbridge)")
+    role: str | None = Field(
+        default=None,
+        description="Semantic role of this camera (e.g. gate_entry, side_view, rear_view, weighbridge)",
+    )
     enabled: bool = Field(default=True, description="Enable/disable this camera")
-    zone: dict | None = Field(default=None, description="Zone configuration {id, direction}")
-    tracking: dict | None = Field(default=None, description="Per-camera tracker override settings")
+    zone: dict[str, object] | None = Field(
+        default=None, description="Zone configuration {id, direction}"
+    )
+    tracking: dict[str, object] | None = Field(
+        default=None, description="Per-camera tracker override settings"
+    )
+
+
+class CameraTransition(BaseModel):
+    """One directed edge in the expected camera-to-camera route."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    from_camera: str = Field(alias="from", min_length=1)
+    to_camera: str = Field(alias="to", min_length=1)
+    min_travel_s: float = Field(gt=0)
+    max_travel_s: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _ordered_window(self) -> CameraTransition:
+        if self.from_camera == self.to_camera:
+            raise ValueError("camera transition must connect two different cameras")
+        if self.max_travel_s < self.min_travel_s:
+            raise ValueError("max_travel_s must be >= min_travel_s")
+        return self
+
+
+class CameraNetwork(BaseModel):
+    """Directed camera graph used for travel-time association."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    transitions: list[CameraTransition] = Field(default_factory=list)
+
+
+class OverlapGroup(BaseModel):
+    """Cameras whose fields of view overlap."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cameras: list[str] = Field(min_length=2)
+    description: str | None = None
+
+    @model_validator(mode="after")
+    def _distinct_cameras(self) -> OverlapGroup:
+        if len(set(self.cameras)) != len(self.cameras):
+            raise ValueError("overlap group cameras must be unique")
+        return self
+
+
+class MultiCameraConfig(BaseModel):
+    """Cross-camera association policy.
+
+    ``review_only`` is the safe default: candidates are produced for operator
+    review and identities are never merged automatically.  ``auto_strict`` is
+    reserved for a deployment where the hard gates have been validated.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    association_mode: Literal["off", "review_only", "auto_strict"] = "review_only"
+    plate_match_min_conf: float = Field(default=0.60, ge=0.0, le=1.0)
+    ambiguity_margin: float = Field(default=0.05, ge=0.0, le=1.0)
+    max_candidates: int = Field(default=10, ge=1)
 
 
 class CamerasConfig(BaseModel):
@@ -285,17 +350,17 @@ class CamerasConfig(BaseModel):
 
     cameras: list[CameraConfig] = Field(min_length=1)
 
-    camera_network: dict | None = Field(
+    camera_network: CameraNetwork | None = Field(
         default=None,
         description="Camera network topology with transitions between cameras",
     )
 
-    overlap_groups: list[dict] | None = Field(
+    overlap_groups: list[OverlapGroup] | None = Field(
         default=None,
         description="List of camera overlap groups for spatial association",
     )
 
-    multicamera: dict | None = Field(
+    multicamera: MultiCameraConfig | None = Field(
         default=None,
         description="Multi-camera association settings",
     )
@@ -306,6 +371,33 @@ class CamerasConfig(BaseModel):
         duplicates = sorted({camera_id for camera_id in ids if ids.count(camera_id) > 1})
         if duplicates:
             raise ValueError(f"duplicate camera id(s): {', '.join(duplicates)}")
+        return self
+
+    @model_validator(mode="after")
+    def _topology_references(self) -> CamerasConfig:
+        known = {camera.id for camera in self.cameras}
+        edges: set[tuple[str, str]] = set()
+        if self.camera_network is not None:
+            for transition in self.camera_network.transitions:
+                missing = {transition.from_camera, transition.to_camera} - known
+                if missing:
+                    raise ValueError(
+                        "camera transition references unknown camera(s): "
+                        + ", ".join(sorted(missing))
+                    )
+                edge = (transition.from_camera, transition.to_camera)
+                if edge in edges:
+                    raise ValueError(
+                        "duplicate camera transition: "
+                        f"{transition.from_camera} -> {transition.to_camera}"
+                    )
+                edges.add(edge)
+        for group in self.overlap_groups or ():
+            missing = set(group.cameras) - known
+            if missing:
+                raise ValueError(
+                    "overlap group references unknown camera(s): " + ", ".join(sorted(missing))
+                )
         return self
 
     def by_id(self, camera_id: str) -> CameraConfig:

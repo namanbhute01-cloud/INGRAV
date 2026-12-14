@@ -12,8 +12,9 @@ import uvicorn
 from ingrav import __version__
 from ingrav.apps.engine import VisionEngine
 from ingrav.apps.web.app import create_app
+from ingrav.capabilities.tracking import TrackerConfigError, load_tracking_settings
 from ingrav.foundation.storage.roi_store import ROIStore, ROIStoreError
-from ingrav.runtime.config import ConfigError, load_configs_with_anpr
+from ingrav.runtime.config import CamerasConfig, ConfigError, load_configs_with_anpr
 from ingrav.runtime.env import load_env_file
 from ingrav.runtime.logging import configure_logging
 from ingrav.runtime.storage_config import StorageConfigError, load_storage_config
@@ -58,6 +59,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _validate_trackers(cameras: CamerasConfig) -> None:
+    """Load every camera's local-tracker file before the engine starts."""
+    for camera in cameras.cameras:
+        try:
+            load_tracking_settings(camera.detector.tracker_cfg)
+        except TrackerConfigError as exc:
+            raise ConfigError(f"camera {camera.id}: {exc}") from exc
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return a process exit code."""
     args = build_parser().parse_args(argv)
@@ -70,6 +80,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         app_config, cameras_config, anpr_config = load_configs_with_anpr(args.config_dir)
+        _validate_trackers(cameras_config)
     except ConfigError as exc:
         LOGGER.error("Configuration error: %s", exc)
         return 2

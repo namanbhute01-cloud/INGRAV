@@ -209,7 +209,9 @@ def test_interval_mode_respects_the_capture_interval(store: RecordStore, tmp_pat
         capture_interval_s=0.05,
     )
     recorder.accept("CAM_01", _packet(seq=1), [_tracked()])
-    assert recorder.wait_idle()
+    # Accept the second sample in the same interval without waiting for the
+    # worker: the gate is measured at acceptance time, so a loaded machine
+    # must not stretch the gap past ``capture_interval_s``.
     recorder.accept("CAM_01", _packet(seq=2), [_tracked()])
     assert recorder.wait_idle()
     # The interval is measured on the acceptance clock; leave a wide margin so

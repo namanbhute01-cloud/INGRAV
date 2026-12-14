@@ -159,6 +159,7 @@ def _heavy_import_allowed(relative_path: str) -> bool:
         "ingrav/foundation/video_source/reader.py",
         "ingrav/foundation/video_source/stream.py",
         "ingrav/foundation/detection/backends/",
+        "ingrav/foundation/detection/export.py",
         "ingrav/foundation/storage/codec.py",
         "ingrav/foundation/detection/regions/editor.py",
         "ingrav/foundation/detection/evaluation/runner.py",

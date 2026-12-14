@@ -31,12 +31,15 @@ from ingrav.foundation.detection.backends import BackendError, create_backend
 from ingrav.foundation.detection.engine import DetectionPipeline, PipelineConfig
 from ingrav.foundation.detection.evaluation import (
     evaluate_vehicle_dataset,
+    freeze_test_split,
     hardware_summary,
     load_image_samples,
     run_benchmark,
     run_native_validation,
     validate_dataset,
+    verify_test_split,
 )
+from ingrav.foundation.detection.export import export_openvino
 from ingrav.foundation.detection.regions import interactive_edit, load_roi, save_roi
 from ingrav.foundation.detection.types import ROIConfig
 from ingrav.foundation.detection.visualization import render_result, save_image
@@ -479,6 +482,23 @@ def _cmd_native_validate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_export(args: argparse.Namespace) -> int:
+    weights, entry = _resolve_model(args)
+    result = export_openvino(
+        weights,
+        out=args.out,
+        imgsz=args.imgsz,
+        half=not args.no_half,
+        dynamic=args.dynamic,
+    )
+    payload = result.as_dict()
+    payload["model_id"] = entry.model_id if entry is not None else None
+    if args.json:
+        result.write_json(args.json)
+    print(json.dumps(payload, indent=2, sort_keys=True))
+    return 0
+
+
 def _cmd_dataset_check(args: argparse.Namespace) -> int:
     report = validate_dataset(args.dataset)
     payload = report.as_dict()
@@ -486,6 +506,22 @@ def _cmd_dataset_check(args: argparse.Namespace) -> int:
     if args.json:
         report.write_json(args.json)
     return 0 if report.ok else 1
+
+
+def _cmd_freeze_test(args: argparse.Namespace) -> int:
+    manifest = freeze_test_split(
+        args.dataset,
+        out=args.out,
+        overwrite=args.overwrite,
+    )
+    print(json.dumps(manifest, indent=2, sort_keys=True))
+    return 0
+
+
+def _cmd_verify_test(args: argparse.Namespace) -> int:
+    result = verify_test_split(args.dataset, manifest=args.manifest)
+    print(json.dumps(result.as_dict(), indent=2, sort_keys=True))
+    return 0 if result.ok else 1
 
 
 def _cmd_classes(args: argparse.Namespace) -> int:
@@ -620,6 +656,30 @@ def build_parser() -> argparse.ArgumentParser:
     native.add_argument("--no-plots", action="store_true", help="disable plot generation")
     native.set_defaults(func=_cmd_native_validate)
 
+    export = sub.add_parser(
+        "export",
+        help="export a checkpoint to an OpenVINO IR directory for CPU inference",
+    )
+    export.add_argument(
+        "--model",
+        default=None,
+        help="registry id or YOLO weights path (default: $DETECTION_MODEL)",
+    )
+    export.add_argument(
+        "--out",
+        default=None,
+        help="destination directory (default: <weights-stem>_openvino_model)",
+    )
+    export.add_argument("--imgsz", type=int, default=640, help="export input size (multiple of 32)")
+    export.add_argument(
+        "--no-half",
+        action="store_true",
+        help="export FP32 instead of the default FP16",
+    )
+    export.add_argument("--dynamic", action="store_true", help="export dynamic input shapes")
+    export.add_argument("--json", default=None, help="also write the export metadata JSON")
+    export.set_defaults(func=_cmd_export)
+
     dataset_check = sub.add_parser(
         "dataset-check",
         help="validate images, labels, duplicates and split leakage",
@@ -631,6 +691,43 @@ def build_parser() -> argparse.ArgumentParser:
     )
     dataset_check.add_argument("--json", default=None, help="write the report JSON")
     dataset_check.set_defaults(func=_cmd_dataset_check)
+
+    freeze = sub.add_parser(
+        "freeze-test",
+        help="write a SHA-256 manifest for the held-out test split",
+    )
+    freeze.add_argument(
+        "--dataset",
+        default="datasets/vehicle_detection_v1",
+        help="dataset root",
+    )
+    freeze.add_argument(
+        "--out",
+        default=None,
+        help="manifest path (default: <dataset>/test_split_manifest.json)",
+    )
+    freeze.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="replace an existing manifest intentionally",
+    )
+    freeze.set_defaults(func=_cmd_freeze_test)
+
+    verify = sub.add_parser(
+        "verify-test",
+        help="prove the test split still matches its frozen manifest",
+    )
+    verify.add_argument(
+        "--dataset",
+        default="datasets/vehicle_detection_v1",
+        help="dataset root",
+    )
+    verify.add_argument(
+        "--manifest",
+        default=None,
+        help="manifest path (default: <dataset>/test_split_manifest.json)",
+    )
+    verify.set_defaults(func=_cmd_verify_test)
 
     classes = sub.add_parser(
         "classes",

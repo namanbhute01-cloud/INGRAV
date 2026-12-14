@@ -35,11 +35,29 @@ class DetectorConfig(_StrictModel):
 
 
 class OcrConfig(_StrictModel):
-    """OCR backend selection."""
+    """OCR backend selection.
+
+    ``fallback`` is optional and runs only when the primary reading is empty,
+    fails, or scores below ``fallback_below`` (see the ANPR cascade).  Both
+    thresholds are provisional tuning knobs, not accuracy claims.
+    """
 
     backend: str = Field(min_length=1)
     variant: str | None = None
     min_conf: float = Field(default=0.30, ge=0.0, le=1.0)
+    fallback: str | None = None
+    fallback_below: float = Field(default=0.55, ge=0.0, le=1.0)
+    fallback_min_conf: float = Field(default=0.30, ge=0.0, le=1.0)
+
+    @model_validator(mode="after")
+    def _check_fallback(self) -> OcrConfig:
+        if self.fallback is None:
+            return self
+        if self.fallback == self.backend:
+            raise ValueError("ocr.fallback must differ from ocr.backend")
+        if self.fallback_min_conf > self.fallback_below:
+            raise ValueError("ocr.fallback_min_conf must be <= ocr.fallback_below")
+        return self
 
 
 class SearchConfig(_StrictModel):

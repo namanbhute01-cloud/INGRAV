@@ -51,11 +51,11 @@ tested version when the detector is benchmarked.
 **Status:** accepted
 
 `config/app.yaml` uses `./data`, and camera configs use paths such as
-`models/yolo26n.pt` and `config/bytetrack_v01.yaml`. These are resolved from
-the directory where the application is started, which is the repository root
-in the documented workflow. The config files themselves are located with the
-`--config-dir` CLI option (default `./config`). No application path is baked
-into code.
+`models/weights/vehicle_yolo26n.pt` and `config/tracker_v01.yaml` (INGRAV's own
+Kalman/IoU tracker, D-042). These are resolved from the directory where the
+application is started, which is the repository root in the documented
+workflow. The config files themselves are located with the `--config-dir` CLI
+option (default `./config`). No application path is baked into code.
 
 ## D-005 — Committed camera config uses a file source
 
@@ -686,3 +686,151 @@ was lowered from 80×18 to 64×16 px after a 77×22 px owner crop read
 clearly read unknown-format plate is retained as `provisional` with the
 observed text rather than being discarded as unreadable. The read-only
 `anpr-core plates` command lists the registry with filters.
+
+## D-042 — Local tracking is INGRAV's own Kalman/IoU tracker
+
+**Status:** accepted (2026-12-14)
+
+The per-camera tracker is INGRAV's own two-stage Kalman/IoU implementation
+(`kind: kalman_iou`), configured by `config/tracker_v01.yaml`. It is
+ByteTrack-inspired — high-confidence association first, low-confidence recovery
+second — but it is not Ultralytics ByteTrack, does not wrap AGPL tracker code
+and keeps its state inside `capabilities/tracking`.
+
+`track_buffer_frames` is counted in **sampled updates**, not camera frames. At
+the shipped 5 fps sampling, 15 updates ≈ 3 s and matches
+`events.lost_timeout_s: 3`. If `sample_fps` changes, recompute it as
+`lost_timeout_s * sample_fps`. `kind: iou` remains as a legacy stopgap, but the
+shipped config and `DetectorConfig` default use `kalman_iou`.
+
+The values (`iou_threshold`, `high_conf`, `process_noise`, …) are provisional
+starting points. They are not accuracy claims and may only be tuned against
+labelled site footage; the model and tracker stay `candidate` until then.
+`--check-config` validates every enabled camera's tracker file and exits `2`
+with the camera id on failure.
+
+## D-043 — One visit, one transaction across four cameras
+
+**Status:** accepted (2026-12-14); orchestration wired, review-only by default
+
+The shipped `config/cameras.yaml` declares the site topology:
+
+| Camera | Role | Expected order |
+|---|---|---|
+| `C01` | Gate Front / `gate_entry` | 1 |
+| `C03` | Side View / `side_view` | 2 |
+| `C07` | Rear View / `rear_view` | 3 |
+| `C09` | Weighbridge / `weighbridge` | 4 |
+
+`camera_network.transitions` records `C01 → C03 → C07 → C09` with a 15–60 s
+travel window per edge; these are placeholders until measured on site.
+`overlap_groups` lists the adjacent pairs whose views overlap.
+`multicamera.association_mode` defaults to `review_only`: candidates may be
+suggested for operator review, never auto-merged. `auto_strict` is reserved for
+a deployment where every hard gate has been validated.
+
+Business rule: the first gate-entry event creates exactly one `INV-` record for
+the visit; later cameras **update** that record. A camera must never create a
+second transaction for the same visit. A gate tracklet whose class is not
+`truck` creates no inbound transaction: a car or bus is still tracked and
+stored as a detection, but no bus→truck guess is made.
+
+The association rules live in `capabilities/tracking/association.py`, closed
+camera-local tracklets persist append-only (D-045), and
+`usecases/inbound_goods/multicamera.py` wires them to visits (D-046). The
+service returns suggestions and refuses an auto-link when the plate is weak or
+edited, when classes differ, when the travel window is missed, when views
+overlap simultaneously, or when two candidates are nearly tied.
+`plate_match_min_conf`, `ambiguity_margin` and `max_candidates` are
+configuration (`multicamera:`), and their defaults are provisional. Under the
+default `review_only` mode the engine persists candidates and links nothing
+until an operator accepts one; `auto_strict` is required for any automatic
+link, and only an exact confident plate match with one clear best candidate
+qualifies.
+
+Environment prefixes stay `CAM_01_*`, `CAM_03_*`, `CAM_07_*`, `CAM_09_*` for
+backward compatibility with existing `.env` files.
+
+## D-044 — Accuracy tooling is opt-in and never self-certifying
+
+**Status:** accepted (2026-12-14)
+
+Three tools were added without weakening the accuracy gate:
+
+1. **OCR cascade.** `anpr.ocr.fallback` is `null` by default. When set, a second
+   engine runs only if the primary text is empty, raises, or scores below
+   `fallback_below`; its result is accepted only when non-empty, above
+   `fallback_min_conf` and not weaker than the primary. The two texts are never
+   merged or voted. A missing fallback runtime logs a warning and leaves the
+   primary working. Thresholds are provisional.
+2. **OpenVINO export.** `ingrav-detection export` writes an OpenVINO IR
+   directory with an `export.json` carrying the source SHA-256, runtime version
+   and `accuracy: NOT EVALUATED`. It stages a copy, so the canonical checkpoint
+   is never rewritten, and refuses to overwrite an existing directory. Export
+   is a build step, not a speed or accuracy result; the exported artefact must
+   be evaluated separately.
+3. **Frozen test split.** `ingrav-detection freeze-test` writes a SHA-256
+   manifest for the held-out test split after rejecting ungrouped filenames,
+   cross-split group leakage and an empty split. `verify-test` fails when any
+   image, label, `dataset.yaml` or the manifest digest changed. Freeze before
+   tuning; evaluate the frozen manifest once.
+
+None of these changes makes `models/registry.yaml` leave `candidate`, and no
+report may state a metric until the owner-labelled dataset exists.
+
+## D-045 — Tracklets persist append-only; retention is explicit
+
+**Status:** accepted (2026-12-14); wired to the live engine
+
+Closed camera-local tracks are persisted in the additive `tracklets` table
+(core migration 3) through `TrackletRepository`, with a capability-level
+`TrackletJournal` mapping `VehicleTracklet` values to rows and back. The design
+keeps the honesty rules enforceable:
+
+- a row stores only observed values; an empty plate read becomes `NULL`, never
+  an empty string, and no class is inferred from another class;
+- `append` is idempotent per `tracklet_id` and keeps the first stored values, so
+  a retry cannot rewrite evidence;
+- `recent()` is bounded, and `prune_keep_latest()` is an explicit operator
+  action — there is no background purge of the database;
+- the table deliberately has no global visit id or record link; a visit link
+  lives in the separate `visit_tracklets` table (D-046) so a tracklet row
+  stays an immutable observation;
+- persistence does not imply association: the live recorder persists closed
+  tracklets and forwards them to the coordinator, but `association_mode`
+  remains `review_only` by default.
+
+SQLite writes from the live path stay on the storage worker, never the
+inference thread (Module 03 rule); the recorder enqueues closed tracklets and
+the coordinator runs in that worker.
+
+## D-046 — Visits are one record with linked camera-local tracklets
+
+**Status:** accepted (2026-12-14)
+
+Core migration 4 adds three additive tables:
+
+- `vehicle_visits` — one row per visit-scoped identity: the `record_id`, the
+  gate-entry tracklet, the gate camera and entry time. `record_id` and
+  `entry_tracklet_id` are unique, so a replay cannot open a second visit.
+- `visit_tracklets` — one camera-local tracklet linked to one visit, with
+  `link_status` `entry`, `auto` or `accepted`. A tracklet can belong to one
+  visit only; a different existing link is refused.
+- `association_candidates` — append-only suggestions with score, travel time,
+  reasons, ambiguity and decision columns. The pair
+  `(new_tracklet_id, prior_tracklet_id)` is unique, so replaying a tracklet
+  after a retry cannot duplicate a suggestion.
+
+`MultiCameraCoordinator` processes closed tracklets on the storage worker.
+Gate tracklets create the `INV-` record and visit exactly once; later cameras
+only produce candidates, and a link happens only through an explicit
+`accept_candidate` or a validated `auto_strict` outcome. `set_camera` updates
+the existing record's camera slot without inventing evidence: evidence id and
+status stay `pending` until a real image is attached, and the checklist stays
+honest. A candidate whose prior tracklet has no visit stays pending rather than
+creating a transaction.
+
+The association score is a ranking heuristic, not a probability or an accuracy
+metric. Visits stay `open` in this change: no automatic timeout closes a visit,
+and there is no global vehicle identity across separate visits; a later
+plate-confirmed re-identification is a separate concern.

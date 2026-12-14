@@ -77,6 +77,39 @@ def test_create_allocates_year_scoped_ids(service: InboundGoodsService) -> None:
     assert first.doc["camera_evidence"]["weighbridge"]["camera_id"] == "CAM_09"
 
 
+def test_gate_entry_config_role_maps_to_the_document_key(
+    service: InboundGoodsService,
+) -> None:
+    record = service.create(cameras={"gate_entry": "C01"})
+    assert record.doc["camera_evidence"]["gate_front"]["camera_id"] == "C01"
+    assert "gate_entry" not in record.doc["camera_evidence"]
+    with pytest.raises(ValueError, match="duplicate camera role"):
+        service.create(cameras={"gate_entry": "C01", "gate_front": "C02"})
+
+
+def test_later_camera_updates_the_same_record_without_fake_evidence(
+    service: InboundGoodsService,
+) -> None:
+    record = service.create(cameras={"gate_entry": "C01"})
+    when = datetime(2026, 12, 14, 17, 0, tzinfo=timezone.utc)
+    updated = service.set_camera(
+        record.record_id,
+        role="side_view",
+        camera_id="C03",
+        captured_at=when,
+    )
+    slot = updated.doc["camera_evidence"]["side_view"]
+    assert slot["camera_id"] == "C03"
+    assert slot["evidence_id"] is None
+    assert slot["status"] == "pending"
+    assert slot["captured_at"] == "2026-12-14T17:00:00+00:00"
+    assert updated.doc["checklist"]["evidence"] == "PENDING"
+    assert updated.version == record.version + 1
+    assert service.load(record.record_id).doc["camera_evidence"]["side_view"] == slot
+    with pytest.raises(KeyError, match="unknown evidence role"):
+        service.set_camera(record.record_id, role="roof", camera_id="C07")
+
+
 def test_detector_values_never_verify_the_record(service: InboundGoodsService) -> None:
     record = service.create(plate="KA01AB1234", vehicle_class="truck")
     updated = service.set_plate(record.record_id, "KA01AB1234", source="anpr", confidence=0.5)
@@ -129,12 +162,13 @@ def test_evidence_writes_drive_only_the_evidence_check(service: InboundGoodsServ
 
     first = service.attach_evidence(
         record.record_id,
-        role="gate_front",
+        role="gate_entry",
         kind="first",
         camera_id="CAM_01",
         image_bgr=image,
     )
     assert first.status is EvidenceStatus.STORED
+    assert service.load(record.record_id).doc["camera_evidence"]["gate_front"]["status"] == "stored"
     assert service.load(record.record_id).doc["checklist"]["evidence"] == "PENDING"
 
     service.attach_evidence(

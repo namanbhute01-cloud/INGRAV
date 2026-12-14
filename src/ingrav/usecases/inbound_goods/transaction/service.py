@@ -27,6 +27,7 @@ from ingrav.usecases.inbound_goods.pipeline import (
     ID_NAMESPACE,
     ID_TEMPLATE,
     RECORD_TYPE,
+    normalize_camera_role,
 )
 from ingrav.usecases.inbound_goods.rules.weight import net_weight
 from ingrav.usecases.inbound_goods.templates.columns import (
@@ -87,7 +88,13 @@ class InboundGoodsService:
     ) -> Record:
         """Allocate ``INV-<year>-<seq>`` and store a PENDING document."""
         when = entry_time or utc_now()
-        unknown_roles = set(cameras or {}) - set(CAMERA_ROLES)
+        normalized_cameras: dict[str, str | None] = {}
+        for role, camera_id in (cameras or {}).items():
+            normalized = normalize_camera_role(role)
+            if normalized in normalized_cameras:
+                raise ValueError(f"duplicate camera role after normalisation: {normalized}")
+            normalized_cameras[normalized] = camera_id
+        unknown_roles = set(normalized_cameras) - set(CAMERA_ROLES)
         if unknown_roles:
             raise KeyError("unknown camera role(s): " + ", ".join(sorted(unknown_roles)))
         local_year = when.astimezone(self.site_timezone).strftime("%Y")
@@ -100,7 +107,7 @@ class InboundGoodsService:
         document = new_document(
             transaction_id=record_id,
             entry_time=when,
-            cameras=cameras,
+            cameras=normalized_cameras,
             plate=plate,
             vehicle_class=vehicle_class,
             vehicle_type_label=vehicle_type_label,
@@ -398,6 +405,47 @@ class InboundGoodsService:
         )
 
     # ---------------------------------------------------------------- evidence
+    def set_camera(
+        self,
+        record_id: str,
+        *,
+        role: str,
+        camera_id: str,
+        captured_at: datetime | None = None,
+    ) -> Record:
+        """Record that a camera observed the visit; attach no fake evidence.
+
+        The slot's evidence id and status stay untouched, so a later camera
+        observation never pretends an image exists.  This is how a later
+        tracklet updates the one existing transaction instead of creating a
+        second one.
+        """
+        normalized = normalize_camera_role(role)
+        if normalized not in CAMERA_ROLES:
+            raise KeyError(f"unknown evidence role: {role}")
+        if not camera_id.strip():
+            raise ValueError("camera_id must not be empty")
+        when = captured_at or utc_now()
+
+        def mutate(doc: dict[str, Any]) -> None:
+            slot = doc["camera_evidence"][normalized]
+            slot["camera_id"] = camera_id
+            if slot.get("captured_at") is None:
+                slot["captured_at"] = iso_utc(when)
+
+        record = self._update_doc(record_id, mutate, reason=f"camera observed: {normalized}")
+        self.records.append_log(
+            message_id=f"{record_id}:camera:{normalized}:{int(record.version)}",
+            kind="camera.observed",
+            source="multicamera",
+            observed_at=when,
+            received_at=utc_now(),
+            record_id=record_id,
+            camera_id=camera_id,
+            payload={"role": normalized},
+        )
+        return record
+
     def attach_evidence(
         self,
         record_id: str,
@@ -411,7 +459,8 @@ class InboundGoodsService:
         meta: Mapping[str, Any] | None = None,
     ) -> EvidenceFile:
         """Stage one image and update the camera-evidence checklist honestly."""
-        if role not in CAMERA_ROLES:
+        normalized = normalize_camera_role(role)
+        if normalized not in CAMERA_ROLES:
             raise KeyError(f"unknown evidence role: {role}")
         when = captured_at or utc_now()
         if data is None:
@@ -420,7 +469,7 @@ class InboundGoodsService:
             evidence = self.evidence.capture(
                 record_id=record_id,
                 camera_id=camera_id,
-                role=role,
+                role=normalized,
                 kind=kind,
                 image_bgr=image_bgr,
                 captured_at=when,
@@ -429,7 +478,7 @@ class InboundGoodsService:
         else:
             destination = self.evidence.paths.build(
                 record_id=record_id,
-                role=role,
+                role=normalized,
                 name=f"EV-{os.urandom(8).hex()}",
                 captured_at=when,
             )
@@ -437,7 +486,7 @@ class InboundGoodsService:
                 evidence_id=f"EV-{os.urandom(8).hex()}",
                 record_id=record_id,
                 camera_id=camera_id,
-                role=role,
+                role=normalized,
                 kind=kind,
                 destination=destination,
                 data=data,
@@ -446,7 +495,7 @@ class InboundGoodsService:
             )
 
         def mutate(doc: dict[str, Any]) -> None:
-            doc["camera_evidence"][role] = {
+            doc["camera_evidence"][normalized] = {
                 "camera_id": camera_id,
                 "evidence_id": evidence.evidence_id,
                 "status": evidence.status.value,

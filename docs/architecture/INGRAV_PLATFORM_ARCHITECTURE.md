@@ -107,9 +107,11 @@ web preview, ANPR worker (when enabled), health
 **Module 03 persists live detections; zone events are not wired yet**
 
 ```
-RecordStore ── records · log · snapshots · detections · model runs
+RecordStore ── records · log · snapshots · detections · model runs · tracklets · visits
 EvidenceWriter ── pending → stored/failed · manifest · sweeper
 DetectionRecorder ── bounded queue · capture modes · plural class folders
+TrackletRecorder ── closed camera-local segments · bounded queue · visit callback
+MultiCameraCoordinator ── one INV visit at the gate · pending later-camera candidates
 InboundGoodsService ── record lifecycle, checklist, CSV/receipts
         ▲
         └── ingrav-inbound CLI (create / verify / evidence / close / export)
@@ -160,7 +162,7 @@ INGRAV/
     │                                 checksum, sweeper) · exporters/
     │                       (csv, jsonl, json)
     ├── capabilities/
-    │   ├── tracking/           IoU tracker
+    │   ├── tracking/           two-stage Kalman/IoU tracker (local, per camera)
     │   ├── zone_events/       trigger/state machine/event manager
     │   ├── anpr/               detect/ocr/aggregate/store/worker/CLI/web API
     │   └── cargo_inspection/ inert skeleton
@@ -709,7 +711,8 @@ health
 
 | Capability | State | Notes |
 |---|---|---|
-| `tracking` | **Implemented (IoU)** | Backend-independent; used by the live worker. Kalman/ByteTrack wrappers are target. |
+| `tracking` | **Implemented (Kalman/IoU, provisional)** | Backend-independent, per camera; used by the live worker. Two-stage high/low-confidence association with a Kalman motion model. Thresholds are untuned. |
+| multi-camera association | **Implemented, `review_only` by default** | Four-camera roles/topology/overlap are validated; a pure association service ranks tracklets and never auto-merges ambiguous pairs; closed tracklets persist append-only and the coordinator creates exactly one `INV-` visit from a gate-entry truck tracklet. Later cameras persist pending candidates; an operator accept or a validated `auto_strict` outcome links one. No identity exists across separate visits, and never one transaction per camera. |
 | `anpr` | **Implemented, disabled by default** | Plate detect/OCR/consensus/validation, SQLite registry, retention, API/UI, live worker. `config/anpr.yaml` stays `enabled: false` pending owner footage. |
 | `zone_events` | **Not implemented** | This is the missing link between live detections and inbound records. |
 | `cargo_inspection` | **Not implemented** | Cover/load observations must remain observations, never verdicts. |
@@ -721,6 +724,7 @@ health
 - Plate tables keep their original names; migrations are currently in namespace `app`.
 - Evidence lives under `data/evidence/plates/…`; traversal is rejected.
 - Plate text is never logged at INFO; health returns counters only.
+- An optional OCR fallback (`ocr.fallback`) is confidence-gated, off by default, never merges two engines' text and never turns a missing runtime into a crash.
 - Accuracy and default detector/OCR remain **open** pending labelled owner footage.
 
 ---
@@ -811,7 +815,11 @@ Not implemented from the earlier proposal: `CAMERAS=01,02`, `CAM_01_ID/NAME/ROLE
 
 Two lanes: lossy live frames/detections (latest-wins, counted drops) and lossless events/evidence/record log (durable outbox). One storage writer thread. A supervisor restarts stalled workers with backoff. Zone events assemble records automatically.
 
-**Current gap:** live detections are not linked to `inbound_visit` records because `zone_events` does not exist. Do not claim an automatic record from the live preview yet.
+**Current gap:** a gate-entry truck tracklet now opens one `INV-` record through
+the multi-camera coordinator, but there is still no zone-event layer for other
+record fields (material, weight, cover), and later-camera candidates stay
+unlinked under the default `review_only` policy. Do not claim a complete
+automatic record from the live preview.
 
 ---
 

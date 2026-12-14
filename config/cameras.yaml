@@ -18,7 +18,7 @@ cameras:
       backend: "${DETECTION_BACKEND:-yolo}"
       model: "${DETECTION_MODEL:-vehicle_yolo26n}"
       device: "${DETECTION_DEVICE:-auto}"
-      tracker_cfg: config/bytetrack_v01.yaml
+      tracker_cfg: config/tracker_v01.yaml
       classes: "${DETECTION_CLASSES:-truck,bus,car}"
       conf: "${DETECTION_CONF:-0.35}"
       imgsz_min: 320
@@ -68,7 +68,7 @@ cameras:
       backend: "${DETECTION_BACKEND:-yolo}"
       model: "${DETECTION_MODEL:-vehicle_yolo26n}"
       device: "${DETECTION_DEVICE:-auto}"
-      tracker_cfg: config/bytetrack_v01.yaml
+      tracker_cfg: config/tracker_v01.yaml
       classes: "${DETECTION_CLASSES:-truck,bus,car}"
       conf: "${DETECTION_CONF:-0.35}"
       imgsz_min: 320
@@ -118,7 +118,7 @@ cameras:
       backend: "${DETECTION_BACKEND:-yolo}"
       model: "${DETECTION_MODEL:-vehicle_yolo26n}"
       device: "${DETECTION_DEVICE:-auto}"
-      tracker_cfg: config/bytetrack_v01.yaml
+      tracker_cfg: config/tracker_v01.yaml
       classes: "${DETECTION_CLASSES:-truck,bus,car}"
       conf: "${DETECTION_CONF:-0.35}"
       imgsz_min: 320
@@ -168,7 +168,7 @@ cameras:
       backend: "${DETECTION_BACKEND:-yolo}"
       model: "${DETECTION_MODEL:-vehicle_yolo26n}"
       device: "${DETECTION_DEVICE:-auto}"
-      tracker_cfg: config/bytetrack_v01.yaml
+      tracker_cfg: config/tracker_v01.yaml
       classes: "${DETECTION_CLASSES:-truck,bus,car}"
       conf: "${DETECTION_CONF:-0.35}"
       imgsz_min: 320
@@ -244,3 +244,9 @@ overlap_groups:
 # Default is review_only for safety on initial deployment.
 multicamera:
   association_mode: review_only
+  # Ranking thresholds are provisional starting points, not measurements.
+  # auto_strict may link only an exact plate match with both reads >= 0.60.
+  plate_match_min_conf: 0.60
+  # Near-tied candidates are all treated as ambiguous and never auto-linked.
+  ambiguity_margin: 0.05
+  max_candidates: 10

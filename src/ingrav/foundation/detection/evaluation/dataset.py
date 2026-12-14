@@ -123,7 +123,8 @@ def load_classes(dataset_yaml: str | Path) -> tuple[str, ...]:
     return tuple(ordered)
 
 
-def _paths(dataset_yaml: Path, split: str) -> tuple[Path, Path]:
+def split_paths(dataset_yaml: Path, split: str) -> tuple[Path, Path]:
+    """Resolve the images and labels directories for one split."""
     data = yaml.safe_load(dataset_yaml.read_text(encoding="utf-8"))
     root = dataset_yaml.parent
     if isinstance(data, dict) and isinstance(data.get("path"), str):
@@ -204,7 +205,7 @@ def validate_dataset(root: str | Path, *, near_duplicate_distance: int = 4) -> D
     seen_stems: dict[str, Path] = {}
 
     for split in DEFAULT_SPLITS:
-        images_dir, labels_dir = _paths(dataset_yaml, split)
+        images_dir, labels_dir = split_paths(dataset_yaml, split)
         report.splits[split] = 0
         report.split_class_counts[split] = {}
         if not images_dir.is_dir():
@@ -343,5 +344,6 @@ __all__ = [
     "DatasetReport",
     "LabelBox",
     "load_classes",
+    "split_paths",
     "validate_dataset",
 ]

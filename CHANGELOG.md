@@ -5,6 +5,80 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added — multi-camera tracking and accuracy tooling (2026-12-14)
+- Four-camera shipped config: `C01` Gate Front (`gate_entry`), `C03` Side View
+  (`side_view`), `C07` Rear View (`rear_view`) and `C09` Weighbridge
+  (`weighbridge`), with roles, zones, a directed `C01 → C03 → C07 → C09`
+  topology, overlap groups and `multicamera.association_mode: review_only`.
+  Travel windows are 15–60 s placeholders.
+- Live capture-timestamp monitor (`capabilities/tracking/health.py`): counts
+  backwards and implausibly future capture timestamps per camera and exposes
+  `synchronised: UNKNOWN` in recorder health. It never rewrites a timestamp or
+  claims camera clock sync.
+- `config/tracker_v01.yaml` and INGRAV's own two-stage Kalman/IoU tracker
+  (`kind: kalman_iou`): high-confidence association first, low-confidence
+  recovery second, finite-difference velocity seeding on the second measurement
+  and a motion prediction clock. `kind: iou` remains as the legacy stopgap.
+- Per-camera `role`, `enabled` and `zone` settings; `--check-config` validates
+  every enabled camera's tracker file and names the camera on failure.
+  Disabled cameras start no reader, worker, model run or ANPR thread.
+- Confidence-gated ANPR OCR cascade: optional `anpr.ocr.fallback`, with
+  `fallback_below` and `fallback_min_conf`. Off by default; the two engines'
+  texts are never merged and a missing fallback never stops the primary.
+- `detection_cli export` writes an OpenVINO FP16 (default) or FP32 IR directory
+  with `export.json` provenance (source SHA-256, runtime version, `imgsz`,
+  precision) and `accuracy: NOT EVALUATED`; it stages a copy, never rewrites the
+  checkpoint and refuses to overwrite an existing directory.
+- `detection_cli freeze-test` / `verify-test`: a SHA-256 manifest for the
+  held-out test split, refusing an empty split, ungrouped filenames and
+  train/val group leakage; verification detects changed images, labels,
+  `dataset.yaml` and manifest tampering.
+- Tests for tracker configuration/association/recovery/expiry/reset, OCR
+  cascade selection and failure paths, export safety/provenance and split
+  freezing.
+- Pure cross-camera association service (`capabilities/tracking/association.py`)
+  and typed camera-topology config (`camera_network`, `overlap_groups`,
+  `multicamera` with `plate_match_min_conf`, `ambiguity_margin`,
+  `max_candidates`). It ranks tracklets from different cameras, defaults to
+  `review_only`, rejects class/plate conflicts and travel-window violations,
+  and never auto-links a weak, edited, simultaneous-overlap or near-tied
+  candidate. The live engine now forwards closed tracklets to it.
+- Bounded in-memory `TrackletBuilder` (`capabilities/tracking/tracklets.py`)
+  that segments camera-local tracks into closed tracklets with first/last
+  timestamps and one strongest-confidence class, closes stale tracks, caps open
+  and historical state, and gives a reset track a fresh id.
+- Append-only tracklet persistence: core migration 3 adds the `tracklets`
+  table, `TrackletRepository` writes idempotently per `tracklet_id` and reads
+  bounded history, and `TrackletJournal` maps closed `VehicleTracklet` values
+  to rows and back. Retention is an explicit `prune_keep_latest()` call.
+- One-visit transaction orchestration: core migration 4 adds `vehicle_visits`,
+  `visit_tracklets` and `association_candidates`; `MultiCameraCoordinator`
+  creates exactly one `INV-` record from a gate-entry truck tracklet, stores
+  later-camera suggestions as pending candidates, links only on an explicit
+  accept or a validated `auto_strict` outcome, and updates the existing record's
+  camera slot without inventing evidence. Non-truck gate observations create no
+  transaction.
+- `gate_entry` configuration roles are normalised to the inbound document's
+  historical `gate_front` key at the use-case boundary; a duplicate role after
+  normalisation is refused.
+- Tests for capture-clock anomalies, visit/candidate persistence, coordinator
+  review/accept/auto-strict paths, and engine flush-to-visit wiring.
+
+### Changed — multi-camera tracking and accuracy tooling (2026-12-14)
+- `config/bytetrack_v01.yaml` never existed; `config/tracker_v01.yaml` is the
+  single per-camera tracker config, and `DetectorConfig` now defaults to it.
+- Tracker buffers are documented in sampled updates (15 ≈ 3 s at 5 fps), not
+  camera frames; all tracker thresholds remain provisional.
+- `CAM_01_*`, `CAM_03_*`, `CAM_07_*` and `CAM_09_*` environment prefixes remain
+  supported for backward compatibility.
+- Tests now restore the process environment after each test so a developer
+  `.env` loaded by CLI entrypoints cannot change later config assertions; the
+  interval-capture test no longer waits for the worker between same-interval
+  samples.
+- Documentation: `docs/CONFIG.md`, `docs/DECISIONS.md` (D-042–D-046),
+  `docs/modules/MODULE_03.md`, `docs/architecture/INGRAV_PLATFORM_ARCHITECTURE.md`,
+  `AGENTS.md`, `docs/ARCHITECTURE_V0.1.md`, `README.md` and this changelog.
+
 ### Added — detection rebaseline (2026-12-13)
 - One canonical YOLO checkpoint at `models/weights/vehicle_yolo26n.pt`
   (SHA-256 `9b09cc8b…ad4fef`), registry/manifest paths, task, checksum,

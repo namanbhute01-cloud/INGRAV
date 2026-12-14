@@ -23,20 +23,34 @@ Implemented today:
 - Module 01 sources: RTSP/file/webcam/image directory/URL/push, reconnect,
   latest-frame reader, health counters;
 - Module 02 detection: registry-driven YOLO/Mirage/fake backends, padded-ROI
-  crop, coordinate mapping, evaluation and a standalone CLI;
-- tracking (IoU), live preview/ROI editor and a bounded live detection worker;
+  crop, coordinate mapping, evaluation, native validation, OpenVINO export and
+  a standalone CLI;
+- per-camera local tracking with INGRAV's two-stage Kalman/IoU tracker
+  (`config/tracker_v01.yaml`), IoU fallback, live preview/ROI editor and a
+  bounded live detection worker;
+- four-camera shipped configuration (`C01` gate entry, `C03` side, `C07` rear,
+  `C09` weighbridge) with roles, zones, a directed topology and
+  `review_only` association policy — the pure association service, bounded
+  tracklet builder and append-only tracklet journal are implemented but not
+  wired into the live flow;
+- grouped dataset splits with a freeze/verify SHA-256 manifest workflow;
 - Module 03 storage: SQLite records/evidence/detections/model runs, staged
   evidence writes, one detection folder with plural class subfolders, the
   combined `detections.csv`, model-run provenance, detection capture modes and
   atomic CSV exports;
 - inbound-goods use case (`inbound_visit`, `INV-{year}-{seq:05d}`), records,
   verification checklist, receipts and `ingrav-inbound` CLI;
-- ANPR capability, disabled by default and unmeasured on owner footage.
+- one-visit multi-camera orchestration: the gate-entry truck tracklet creates
+  exactly one `INV-` record and visit, later cameras persist pending association
+  candidates, and only an explicit accept or validated `auto_strict` outcome
+  links a camera-local tracklet and updates that record's camera slot;
+- ANPR capability, disabled by default and unmeasured on owner footage, with an
+  opt-in confidence-gated OCR cascade (`ocr.fallback`, off by default).
 
-Not implemented yet: zone-event-driven record creation, live detection →
-inbound record linking, retention/purge jobs, backup/restore API, outbox
-delivery, operator record UI, polygon ROIs, multi-camera identity. Do not
-claim these exist.
+Not implemented yet: a vehicle-forever identity across separate visits,
+automatic candidate acceptance under the default `review_only` policy, zone-event
+record creation, retention/purge jobs, backup/restore API, outbox delivery,
+operator record UI and polygon ROIs. Do not claim these exist.
 
 ---
 
@@ -65,7 +79,9 @@ ingrav.contracts     L0 pure values/interfaces
    - OpenCV in `foundation/detection/backends/`, `foundation/video_source/`
      and the single storage codec `foundation/storage/codec.py` (lazy import);
    - Ultralytics/Mirage/OCR engines in their backend modules behind lazy
-     imports.
+     imports; the only other exception is
+     `foundation/detection/export.py`, which imports Ultralytics lazily to
+     build an OpenVINO IR and is allow-listed by the architecture test.
 6. The rules are enforced by `.importlinter` and
    `tests/architecture/test_import_boundaries.py`; keep `lint-imports` green.
 7. Old top-level packages (`industrial_vision`, `detection_core`, `anpr_core`,
@@ -227,6 +243,10 @@ only by `ingrav-storage export --full` under `STORAGE_EXPORT_ROOT`.
 - Never log plate text at INFO; mask source credentials in URLs and errors.
 - Never claim accuracy or speed without a measurement from the benchmark /
   validation tools and a note of the dataset.
+- Freeze the test split (`freeze-test`) before tuning and verify it
+  (`verify-test`) before an accuracy claim. An export is not an accuracy result.
+- Never merge two OCR engines' text or auto-merge a cross-camera identity;
+  ambiguous values stay suggestions for review.
 
 ---
 
@@ -258,7 +278,10 @@ Current known baseline: storage tests cover staged writes, flat plural class
 paths, v1 → v2 migration, every capture mode, crop clamping, failed writes, CSV
 idempotency/quoting/formula guarding, the storage CLI, and a synthetic-video +
 fake-backend engine run that produces `cars`/`trucks` folders, rows and the
-combined CSV.
+combined CSV. Tracking tests cover two-stage association, low-confidence
+recovery, motion bridging, buffer expiry and reset. Accuracy tooling tests cover
+the OCR cascade rules, OpenVINO export provenance/refusal, and test-split
+freezing/leakage/tamper detection.
 
 ---
 
@@ -291,13 +314,23 @@ combined CSV.
 
 Limitations:
 
+- the four-camera topology, roles and `review_only` policy are configured and
+  the association service, bounded tracklet builder, append-only journal and
+  visit coordinator are wired into the live engine; the default policy persists
+  candidates without linking, and no global identity exists across separate
+  visits;
+- tracker splits can still create two gate-entry tracklets and therefore two
+  visits; this is surfaced as duplicate evidence for review, never merged
+  silently;
+- visits stay `open`; there is no automatic visit timeout or closing rule yet;
 - zone events do not yet create/link inbound records; the default `all` policy
   saves detections anyway, while `events_only` waits for that integration;
 - retention/purge, backup/restore, outbox and operator record UI are open;
-- the IoU tracker has no motion model and track state is capped, not a full
-  lifecycle;
-- ANPR accuracy is unmeasured; `config/anpr.yaml` stays `enabled: false`;
-- one camera in the shipped config; rectangular ROI only.
+- the Kalman/IoU tracker is provisional and untuned on site footage; track ids
+  are camera-local, never global identities;
+- ANPR accuracy is unmeasured; `config/anpr.yaml` stays `enabled: false`, and
+  the OCR cascade fallback stays `null`;
+- rectangular ROI only.
 
 Open owner decisions: camera roles/count, OpenCV vs PyAV, default
 detector/licence, evidence retention, SQLite → Postgres trigger, inbound

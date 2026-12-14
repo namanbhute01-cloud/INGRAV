@@ -48,9 +48,80 @@ detection_id INTEGER,
 class_name TEXT
 ```
 
-Migration 2 also adds camera/time, class and detection/status indexes. Existing
-databases are upgraded in place; older rows keep `NULL` in the new columns and
-remain readable.
+Migration 2 also adds camera/time, class and detection/status indexes. Core
+migration 3 adds camera-local `tracklets` — the segments the cross-camera
+association service compares:
+
+```sql
+tracklet_id TEXT PRIMARY KEY,
+camera_id TEXT NOT NULL,
+local_track_id INTEGER NOT NULL,
+vehicle_class TEXT NOT NULL,
+class_confidence REAL,
+first_seen TEXT NOT NULL,
+last_seen TEXT NOT NULL,
+zone_id TEXT,
+direction TEXT,
+plate_text TEXT,
+plate_confidence REAL,
+created_at TEXT NOT NULL
+```
+
+Migration 3 also indexes `(camera_id, last_seen)` and `last_seen`. It is
+additive: existing databases upgrade in place and older rows are untouched.
+`TrackletRepository` appends closed tracklets idempotently per `tracklet_id`,
+returns only bounded `recent()` slices, and never deletes automatically;
+`prune_keep_latest()` is an explicit retention action. Rows carry only observed
+values — no global visit id, record link or inferred plate. The visit link is a
+separate table so a tracklet row stays an immutable observation.
+
+Core migration 4 adds the visit identity tables used by the multi-camera
+coordinator:
+
+```sql
+-- vehicle_visits: one gate-entry tracklet and one INV record per visit
+visit_id TEXT PRIMARY KEY,
+record_id TEXT NOT NULL UNIQUE,
+entry_tracklet_id TEXT NOT NULL UNIQUE,
+gate_camera_id TEXT NOT NULL,
+entry_at TEXT NOT NULL,
+last_seen TEXT NOT NULL,
+status TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+created_at TEXT NOT NULL,
+updated_at TEXT NOT NULL
+
+-- visit_tracklets: one camera-local tracklet per visit
+tracklet_id TEXT PRIMARY KEY,
+visit_id TEXT NOT NULL REFERENCES vehicle_visits(visit_id),
+camera_id TEXT NOT NULL,
+link_status TEXT NOT NULL CHECK (link_status IN ('entry', 'auto', 'accepted')),
+linked_at TEXT NOT NULL
+
+-- association_candidates: append-only suggestions with an explicit decision
+candidate_id INTEGER PRIMARY KEY AUTOINCREMENT,
+new_tracklet_id TEXT NOT NULL,
+prior_tracklet_id TEXT NOT NULL,
+prior_visit_id TEXT,
+score REAL NOT NULL,
+travel_s REAL,
+reasons_json TEXT NOT NULL,
+ambiguous INTEGER NOT NULL DEFAULT 0,
+auto_linked INTEGER NOT NULL DEFAULT 0,
+status TEXT NOT NULL CHECK (status IN ('pending', 'accepted', 'rejected', 'auto')),
+created_at TEXT NOT NULL,
+decided_at TEXT,
+decided_by TEXT,
+UNIQUE (new_tracklet_id, prior_tracklet_id)
+```
+
+Migration 4 is additive. A visit and its gate tracklet link are created in one
+transaction; a tracklet cannot be linked to two visits, and an association
+candidate pair is stored once. Candidate score is a ranking heuristic, never a
+probability or accuracy result. `decide()` accepts/rejects only a pending row,
+and `reject_others()` closes competing suggestions after a decision.
+
+Existing databases are upgraded in place; older rows keep `NULL` in the new
+columns and remain readable.
 
 `evidence_files.status` is one of `pending`, `stored`, `failed`, `orphan`.
 A detection row links to at most one primary evidence row through
@@ -272,6 +343,15 @@ Storage-specific coverage:
 - `tests/test_storage_evidence_class_paths.py` — class directory semantics;
 - `tests/test_storage_detections.py` — rows, runs, records;
 - `tests/test_storage_schema.py` — v1 → v2 in-place migration;
+- `tests/test_storage_tracklets.py` — v2 → v3 upgrade, tracklet append/read,
+  idempotency and explicit retention;
+- `tests/test_storage_visits.py` — v3 → v4 upgrade, visit uniqueness, tracklet
+  links, candidate ranking/idempotency and explicit decisions;
+- `tests/test_tracking_journal.py` — closed tracklet round-trip and bounded
+  association history;
+- `tests/test_multicamera_coordinator.py` — one visit per gate truck, pending
+  suggestions, explicit accept, auto-strict guards and non-truck exclusion;
+- `tests/test_engine_multicamera.py` — engine flush-to-visit wiring;
 - `tests/test_detection_storage.py` — worker, policies, modes, clamping,
   failed writes, two-class engine integration with real folders, rows and CSVs;
 - `tests/test_storage_datasets.py` — idempotency, quoting, formula guard,

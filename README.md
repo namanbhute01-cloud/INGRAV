@@ -227,7 +227,19 @@ python -m ingrav.apps.cli.detection_cli evaluate \
   --dataset datasets/vehicle_detection_v1 --split val
 python -m ingrav.apps.cli.detection_cli native-validate \
   --data datasets/vehicle_detection_v1/dataset.yaml --split val
+python -m ingrav.apps.cli.detection_cli freeze-test \
+  --dataset datasets/vehicle_detection_v1        # SHA-256 manifest for the test split
+python -m ingrav.apps.cli.detection_cli verify-test \
+  --dataset datasets/vehicle_detection_v1        # exit 1 if anything changed
+python -m ingrav.apps.cli.detection_cli export \
+  --model vehicle_yolo26n --out models/openvino/vehicle_yolo26n
 ```
+
+`freeze-test` refuses an empty test split, ungrouped filenames and any group
+shared with train/val. `verify-test` exits `1` when an image, label,
+`dataset.yaml` or the manifest digest changed. `export` writes an OpenVINO
+FP16 (default) or FP32 directory with `export.json` provenance; it is a build
+step, not an accuracy or speed result.
 
 `datasets/vehicle_detection_v1/` is an empty skeleton until owner footage is
 labelled; accuracy is **NOT EVALUATED**. Evaluation commands never fabricate

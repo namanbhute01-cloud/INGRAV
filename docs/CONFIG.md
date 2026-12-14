@@ -20,8 +20,8 @@ YAML. Shell-exported variables take precedence over the file. Copy
 cp .env.example .env
 ```
 
-Paths such as `data_dir`, `models/yolo26n.pt` and
-`config/bytetrack_v01.yaml` are interpreted relative to the process working
+Paths such as `data_dir`, `models/weights/vehicle_yolo26n.pt` and
+`config/tracker_v01.yaml` are interpreted relative to the process working
 directory (normally the repository root).
 
 ---
@@ -58,10 +58,12 @@ logging:
 
 ```yaml
 cameras:
-  - id: CAM_01
-    name: Main gate
+  - id: C01
+    name: Gate Front
+    role: gate_entry            # gate_entry | side_view | rear_view | weighbridge
+    enabled: true
     source:
-      type: "${CAM_01_SOURCE_TYPE:-file}"                    # rtsp | file | webcam
+      type: "${CAM_01_SOURCE_TYPE:-file}"                    # rtsp | file | webcam | image_dir | url | push
       url: "${CAM_01_SOURCE_URL:-data/samples/sample.mp4}"
       rtsp_transport: "${CAM_01_RTSP_TRANSPORT:-tcp}"        # rtsp only
       stall_timeout_s: 5
@@ -69,11 +71,12 @@ cameras:
       pace: realtime             # file only: realtime | max
       start_time: null           # file only: ISO-8601 for VideoClock
     detector:
-      model: models/yolo26n.pt
-      device: auto
-      tracker_cfg: config/bytetrack_v01.yaml
-      classes: [truck]
-      conf: 0.35
+      backend: "${DETECTION_BACKEND:-yolo}"
+      model: "${DETECTION_MODEL:-vehicle_yolo26n}"
+      device: "${DETECTION_DEVICE:-auto}"
+      tracker_cfg: config/tracker_v01.yaml
+      classes: "${DETECTION_CLASSES:-truck,bus,car}"
+      conf: "${DETECTION_CONF:-0.35}"
       imgsz_min: 320
       imgsz_max: 960
     sampling:
@@ -102,6 +105,9 @@ cameras:
       pad_pct: 0.15
     plate:
       enabled: false
+    zone:
+      id: factory_entry
+      direction: inbound        # inbound | outbound | both
 ```
 
 ### Camera identity
@@ -110,12 +116,15 @@ cameras:
 |---|---|---|
 | `id` | yes | Starts with a letter; letters, digits, `_`, `-`; max 64; unique across cameras. Used in API paths, database rows and evidence folders. |
 | `name` | yes | Human-readable label. |
+| `role` | no | Semantic role (`gate_entry`, `side_view`, `rear_view`, `weighbridge`). The first gate-entry camera to see a visit owns the transaction id; later cameras update it. Roles are labels, not permission to auto-merge identities. |
+| `enabled` | no | `false` skips the camera: no reader, worker, model run or ANPR thread starts. Default `true`. |
+| `zone` | no | `{id, direction}` describing the physical zone; `direction` is `inbound`, `outbound` or `both`. |
 
 ### `source`
 
 | Key | Type | Default | Validation |
 |---|---|---|---|
-| `type` | `rtsp` / `file` / `webcam` | required | Selects the reader implementation. |
+| `type` | `rtsp` / `file` / `webcam` / `image_dir` / `url` / `push` | required | Selects the reader implementation. |
 | `url` | string or int | `null` | RTSP: `rtsp://` or `rtsps://`. File: path or URL. Webcam: integer index, numeric string, or `/dev/videoN`. |
 | `rtsp_transport` | `tcp` / `udp` | `tcp` | Set before opening an RTSP capture. |
 | `stall_timeout_s` | float > 0 | `5.0` | Watchdog threshold before reconnect. |
@@ -127,9 +136,13 @@ The shipped `cameras.yaml` reads all three source fields from the environment,
 so one `.env` file selects the feed without editing YAML:
 
 ```dotenv
-# webcam
-CAM_01_SOURCE_TYPE=webcam
-CAM_01_SOURCE_URL=0
+# C01 gate front (prefixes CAM_01_* remain the stable environment names)
+CAM_01_SOURCE_TYPE=file
+CAM_01_SOURCE_URL=data/samples/sample.mp4
+
+# C03 side view
+CAM_03_SOURCE_TYPE=file
+CAM_03_SOURCE_URL=data/samples/sample.mp4
 
 # RTSP / IP / CCTV
 # CAM_01_SOURCE_TYPE=rtsp
@@ -140,14 +153,20 @@ CAM_01_SOURCE_URL=0
 # CAM_01_SOURCE_URL=/home/me/videos/truck_gate.mp4
 ```
 
+The shipped `cameras.yaml` declares four cameras — `C01` gate front
+(`gate_entry`), `C03` side view (`side_view`), `C07` rear view (`rear_view`) and
+`C09` weighbridge (`weighbridge`) — and reads each source from its
+`CAM_0x_*` prefix. Set `enabled: false` on a camera that is not installed yet;
+no worker or model run starts for it.
+
 ### `detector`
 
 | Key | Default | Validation |
 |---|---|---|
 | `backend` | `none` | `none` \| `mirage` \| `yolo` \| `fake`. Only non-`none` backends start a live worker. |
-| `model` | `models/yolo26n.pt` | Non-empty. |
+| `model` | `models/weights/vehicle_yolo26n.pt` | Non-empty; registry id or weights path. |
 | `device` | `auto` | Passed to Ultralytics; `auto` means CUDA if available, else CPU. |
-| `tracker_cfg` | `config/bytetrack_v01.yaml` | Always passed explicitly to `track()`. |
+| `tracker_cfg` | `config/tracker_v01.yaml` | Per-camera tracker YAML; validated at `--check-config` and passed explicitly to `track()`. |
 | `classes` | `[truck]` (shipped default `[truck, bus, car]`) | Names resolved via `model.names`; non-empty, unique. |
 | `conf` | `0.35` (shipped default `0.10`) | Strictly between 0 and 1. |
 | `imgsz_min` | `320` | Multiple of 32; ≤ `imgsz_max`. |
@@ -160,12 +179,12 @@ from the environment:
 
 ```yaml
 detector:
-  backend: "${DETECTION_BACKEND:-mirage}"
-  model: "${DETECTION_MODEL:-models/yolo26n.pt}"
+  backend: "${DETECTION_BACKEND:-yolo}"
+  model: "${DETECTION_MODEL:-vehicle_yolo26n}"
   device: "${DETECTION_DEVICE:-auto}"
-  tracker_cfg: config/bytetrack_v01.yaml
+  tracker_cfg: config/tracker_v01.yaml
   classes: "${DETECTION_CLASSES:-truck,bus,car}"
-  conf: "${DETECTION_CONF:-0.10}"
+  conf: "${DETECTION_CONF:-0.35}"
   imgsz_min: 320
   imgsz_max: 960
 ```
@@ -183,6 +202,31 @@ the worker and never triggers a tracker reset by itself.
 
 `imgsz` is recomputed from the padded crop with
 `clamp(ceil32(max(crop_w, crop_h)), imgsz_min, imgsz_max)`.
+
+### `config/tracker_v01.yaml` (per-camera tracker)
+
+The local tracker is INGRAV's own two-stage Kalman/IoU implementation
+(`kind: kalman_iou`), ByteTrack-inspired but not Ultralytics ByteTrack and not
+AGPL tracker code. High-confidence detections are associated first; the second
+stage uses lower-confidence detections to recover recently missed tracks.
+
+```yaml
+kind: kalman_iou            # kalman_iou (default) | iou (legacy stopgap)
+iou_threshold: 0.30         # high-confidence association
+low_iou_threshold: 0.20     # low-confidence recovery
+high_conf: 0.50             # split between the two stages
+new_track_threshold: 0.35   # minimum score to start a track
+track_buffer_frames: 15     # sampled updates, not camera frames
+max_age_s: 120.0            # hard cap on track lifetime
+process_noise: 0.05         # Kalman process noise
+```
+
+`track_buffer_frames` is counted in **sampled updates**. At `sample_fps: 5`,
+15 updates ≈ 3 s, matching `events.lost_timeout_s`. If sampling changes,
+recompute it as `lost_timeout_s * sample_fps`. All numeric values are
+provisional starting points, not accuracy claims; tune only against labelled
+site footage. `--check-config` validates every camera's tracker file and exits
+`2` on an error naming the camera.
 
 ### `sampling`
 
@@ -234,6 +278,66 @@ two thresholds is neither entering nor exiting, so the state does not flap.
 |---|---|---|
 | `enabled` | `false` | Reserved camera-level plate switch; Module 02 is enabled by `anpr.enabled` in `config/anpr.yaml`. Keep ANPR disabled until labels and measurements exist. |
 
+### Multi-camera topology
+
+`cameras.yaml` also declares the physical camera graph and the association
+policy. The keys are validated at start-up for the association service in
+`capabilities/tracking/association.py`; a bounded `TrackletBuilder` turns local
+tracks into closed tracklets, `TrackletJournal` persists them append-only and
+`MultiCameraCoordinator` turns a gate-entry truck tracklet into exactly one
+`INV-` visit. Under the default `review_only` mode later cameras only persist
+pending candidates; an operator accept (or a validated `auto_strict` outcome)
+links one to the existing record. There is no automatic merge and no global
+identity across separate visits.
+
+```yaml
+camera_network:
+  transitions:
+    - {from: C01, to: C03, min_travel_s: 15, max_travel_s: 60}
+    - {from: C03, to: C07, min_travel_s: 15, max_travel_s: 60}
+    - {from: C07, to: C09, min_travel_s: 15, max_travel_s: 60}
+
+overlap_groups:
+  - cameras: [C01, C03]
+  - cameras: [C03, C07]
+
+multicamera:
+  association_mode: review_only   # off | review_only | auto_strict
+  plate_match_min_conf: 0.60      # provisional; both reads must meet it to auto-link
+  ambiguity_margin: 0.05          # near-tied candidates are never auto-linked
+  max_candidates: 10
+```
+
+| Key | Meaning |
+|---|---|
+| `camera_network.transitions` | Directed edges in the expected travel order with a plausible travel-time window. A vehicle seen outside the window must not be auto-linked. |
+| `overlap_groups` | Cameras whose fields of view overlap; only these may use close-range spatial association. |
+| `multicamera.association_mode` | `off` disables suggestions; `review_only` (default) produces candidates and never merges; `auto_strict` is reserved for deployments where every hard gate has been validated. |
+| `multicamera.plate_match_min_conf` | Minimum confidence for **both** plate reads before an exact match may auto-link. Provisional, not a measured accuracy value. |
+| `multicamera.ambiguity_margin` | If the top two candidates score within this margin, none may auto-link. |
+| `multicamera.max_candidates` | Upper bound on suggestions returned for one tracklet. |
+
+Travel times are placeholders until measured on site. One gate-entry event
+creates one `INV-` transaction; later cameras update that transaction instead
+of creating a second one. Ambiguous identities are never auto-merged.
+
+Association rules implemented in the pure service:
+
+- same-camera tracklets are never cross-associated (the local merge window owns
+  that case);
+- only a configured directed transition or an overlapping view may produce a
+  candidate; travel time must fall inside its window;
+- a known class mismatch or a conflicting confident plate rejects the pair;
+- an edit-distance-one plate is ambiguous and never auto-linked;
+- simultaneous overlapping views carry no travel-time evidence and never
+  auto-link;
+- `review_only` only ever suggests. `auto_strict` may auto-link only an exact
+  plate match with both reads at or above `plate_match_min_conf` and one clearly
+  best candidate (the ranking margin blocks near-ties; a plate shared by more
+  than one prior tracklet also blocks auto-linking);
+- the candidate score is a ranking heuristic, not a probability or accuracy
+  value.
+
 ---
 
 ## `anpr.yaml`
@@ -243,7 +347,8 @@ anpr:
   enabled: false
   profile: standard        # lite | standard | accurate
   detector: { backend: fast_alpr, conf: 0.30, imgsz_min: 320, imgsz_max: 640 }
-  ocr:      { backend: fast_plate_ocr, variant: null, min_conf: 0.30 }
+  ocr:      { backend: fast_plate_ocr, variant: null, min_conf: 0.30,
+              fallback: null, fallback_below: 0.55, fallback_min_conf: 0.30 }
   search:   { vehicle_pad_pct: 0.05, vertical_band: null }
   quality:  { min_width_px: 64, min_height_px: 16, min_sharpness: 40,
               brightness: [40, 220], aspect: [1.5, 6.5] }
@@ -262,10 +367,18 @@ anpr:
 | `profile` | `standard` | Reserved profile label (`lite`/`accurate`/`auto` arrive later). |
 | `detector.backend` | `fast_alpr` | `fast_alpr`, `mirage` or `fake`; imported lazily. |
 | `ocr.backend` | `fast_plate_ocr` | `fast_plate_ocr`, `rapidocr` or `fake`; imported lazily. |
+| `ocr.fallback` | `null` | Optional second OCR engine. `null` disables the cascade. When set (for example `rapidocr`), it runs only if the primary result is empty, raises, or scores below `ocr.fallback_below`. |
+| `ocr.fallback_below` | `0.55` | Primary confidence trigger. Provisional and unmeasured; tune on labelled plate crops, never on the test split. |
+| `ocr.fallback_min_conf` | `0.30` | Minimum fallback confidence; must be ≤ `fallback_below`. |
 | `registry.dedupe_window_s` | `900` | Exact re-entry inside the window merges; near matches are only flagged. |
 | `registry.flag_edit_distance` | `1` | Edit distance that sets `possible_duplicate_of`; never auto-merges. |
 | `privacy.log_plate_text` | `false` | Plate text is never logged at INFO by the application. |
 | `privacy.retention_days` | `90` | Rows and evidence older than this are purged at startup and daily. |
+
+The cascade never merges or votes two engines' text: it returns the stronger
+acceptable reading, and a missing/broken fallback logs a warning while the
+primary engine keeps working. The `anpr-rapid` extra installs the fallback
+runtime.
 
 Relative paths (`data_dir`, `models/...`) resolve from the process working
 directory. The shipped file keeps `enabled: false` because detector/OCR choice
@@ -358,7 +471,7 @@ source:
 ```bash
 export CAM_01_SOURCE_TYPE=rtsp
 export CAM_01_SOURCE_URL='rtsp://user:pass@camera.local:554/stream1'
-python -m industrial_vision.main --check-config
+python -m ingrav --check-config
 ```
 
 The same values can live in `.env`; both entrypoints load it automatically.
@@ -372,7 +485,7 @@ environment variable 'CAM_01_SOURCE_URL' is not set (referenced at cameras[0].so
 ## Checking configuration
 
 ```bash
-python -m industrial_vision.main --check-config
+python -m ingrav --check-config
 ```
 
 Exit codes: `0` valid, `2` invalid or unreadable configuration. Success is

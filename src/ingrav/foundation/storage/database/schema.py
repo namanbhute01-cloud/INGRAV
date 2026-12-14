@@ -178,6 +178,100 @@ CORE_MIGRATIONS: tuple[Migration, ...] = (
             "ON evidence_files(detection_id, status)",
         ),
     ),
+    Migration(
+        3,
+        "create_tracklets",
+        (
+            """
+            CREATE TABLE IF NOT EXISTS tracklets (
+              tracklet_id TEXT PRIMARY KEY,
+              camera_id TEXT NOT NULL,
+              local_track_id INTEGER NOT NULL,
+              vehicle_class TEXT NOT NULL,
+              class_confidence REAL,
+              first_seen TEXT NOT NULL,
+              last_seen TEXT NOT NULL,
+              zone_id TEXT,
+              direction TEXT,
+              plate_text TEXT,
+              plate_confidence REAL,
+              created_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_tracklets_camera_time
+              ON tracklets(camera_id, last_seen)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_tracklets_last_seen
+              ON tracklets(last_seen)
+            """,
+        ),
+    ),
+    Migration(
+        4,
+        "create_visits_and_association_candidates",
+        (
+            """
+            CREATE TABLE IF NOT EXISTS vehicle_visits (
+              visit_id TEXT PRIMARY KEY,
+              record_id TEXT NOT NULL UNIQUE,
+              entry_tracklet_id TEXT NOT NULL UNIQUE,
+              gate_camera_id TEXT NOT NULL,
+              entry_at TEXT NOT NULL,
+              last_seen TEXT NOT NULL,
+              status TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_visits_status
+              ON vehicle_visits(status, last_seen)
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS visit_tracklets (
+              tracklet_id TEXT PRIMARY KEY,
+              visit_id TEXT NOT NULL REFERENCES vehicle_visits(visit_id),
+              camera_id TEXT NOT NULL,
+              link_status TEXT NOT NULL CHECK (link_status IN
+                ('entry', 'auto', 'accepted')),
+              linked_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_visit_tracklets_visit
+              ON visit_tracklets(visit_id, linked_at)
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS association_candidates (
+              candidate_id INTEGER PRIMARY KEY AUTOINCREMENT,
+              new_tracklet_id TEXT NOT NULL,
+              prior_tracklet_id TEXT NOT NULL,
+              prior_visit_id TEXT,
+              score REAL NOT NULL,
+              travel_s REAL,
+              reasons_json TEXT NOT NULL,
+              ambiguous INTEGER NOT NULL DEFAULT 0,
+              auto_linked INTEGER NOT NULL DEFAULT 0,
+              status TEXT NOT NULL CHECK (status IN
+                ('pending', 'accepted', 'rejected', 'auto')),
+              created_at TEXT NOT NULL,
+              decided_at TEXT,
+              decided_by TEXT,
+              UNIQUE (new_tracklet_id, prior_tracklet_id)
+            )
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_candidates_new
+              ON association_candidates(new_tracklet_id, status)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_candidates_prior
+              ON association_candidates(prior_tracklet_id, status)
+            """,
+        ),
+    ),
 )
 
 PLATE_MIGRATIONS: tuple[Migration, ...] = (

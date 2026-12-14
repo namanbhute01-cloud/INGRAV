@@ -28,6 +28,8 @@ def test_shipped_config_loads_with_safe_defaults() -> None:
     assert config.detector.imgsz_min == 320
     assert config.detector.imgsz_max == 640
     assert config.ocr.backend == "fast_plate_ocr"
+    assert config.ocr.fallback is None
+    assert config.ocr.fallback_below == pytest.approx(0.55)
     assert config.quality.min_width_px == 64
     assert config.quality.aspect == (1.5, 6.5)
     assert config.schedule.max_ocr_per_track == 15
@@ -114,6 +116,32 @@ anpr:
 """,
     )
     with pytest.raises(ValidationError, match="imgsz_min must be <= imgsz_max"):
+        load_anpr_config(path)
+
+
+@pytest.mark.parametrize(
+    ("ocr", "message"),
+    [
+        (
+            "{backend: fake, fallback: fake}",
+            "fallback must differ from ocr.backend",
+        ),
+        (
+            "{backend: fake, fallback: rapidocr, fallback_below: 0.3, fallback_min_conf: 0.5}",
+            "fallback_min_conf must be <= ocr.fallback_below",
+        ),
+    ],
+)
+def test_ocr_fallback_cross_field_validation(tmp_path: Path, ocr: str, message: str) -> None:
+    path = _write(
+        tmp_path / "anpr.yaml",
+        f"""
+anpr:
+  detector: {{backend: fake}}
+  ocr: {ocr}
+""",
+    )
+    with pytest.raises(ValidationError, match=message):
         load_anpr_config(path)
 
 

@@ -96,7 +96,7 @@ results = model.track(
 ```
 - One model instance per camera (tracker state lives in the predictor).
 - `reset_tracker()` must truly clear state (re-create tracker/predictor). Called on ROI change, reconnect, manual reset. Write a test proving IDs restart after reset (using `FakeDetector`, or a real-model smoke test marked `slow`).
-- Copy Ultralytics `bytetrack.yaml` → `config/bytetrack_v01.yaml`; set `track_buffer ≈ lost_timeout_s × sample_fps` (sampled frames, not camera frames).
+- INGRAV's local tracker is `config/tracker_v01.yaml` (`kind: kalman_iou`); `track_buffer_frames ≈ lost_timeout_s × sample_fps` is counted in sampled updates, not camera frames.
 
 ### 3.4 FSM (per track)
 States: `OUTSIDE → ENTERING → DETECTED → CAPTURED → EXITED`.

@@ -26,6 +26,7 @@ from numpy.typing import NDArray
 from ingrav import __version__
 from ingrav.apps.cli.live import LiveDetectionState, LiveDetectionWorker
 from ingrav.apps.detection_storage import DetectionRecorder
+from ingrav.apps.tracklet_storage import TrackletRecorder
 from ingrav.capabilities.anpr.aggregate.aggregator import ConsensusPolicy
 from ingrav.capabilities.anpr.config import AnprConfig
 from ingrav.capabilities.anpr.detect.base import PlateDetector
@@ -43,13 +44,31 @@ from ingrav.capabilities.anpr.store import (
 )
 from ingrav.capabilities.anpr.types import PlateAuditEntry
 from ingrav.capabilities.anpr.worker import AnprJob, AnprWorker
+from ingrav.capabilities.tracking import create_local_tracker, load_tracking_settings
+from ingrav.capabilities.tracking.association import (
+    AssociationMode,
+    AssociationPolicy,
+    AssociationService,
+    CameraTopology,
+    VehicleTracklet,
+)
+from ingrav.capabilities.tracking.association import (
+    CameraTransition as AssociationTransition,
+)
 from ingrav.capabilities.tracking.iou import TrackedDetection
+from ingrav.capabilities.tracking.journal import TrackletJournal
 from ingrav.contracts.geometry import choose_imgsz, padded_crop
 from ingrav.contracts.types import PlateRecord, PRect, TrackedVehicle
 from ingrav.foundation.detection.backends import DetectionBackend, create_backend
 from ingrav.foundation.detection.settings import MonitorConfig
-from ingrav.foundation.storage.database import DATABASE_FILENAME, apply_app_migrations
+from ingrav.foundation.storage.database import (
+    DATABASE_FILENAME,
+    AssociationCandidateRepository,
+    VisitRepository,
+    apply_app_migrations,
+)
 from ingrav.foundation.storage.database.records import RecordStore
+from ingrav.foundation.storage.evidence import EvidenceRepository, EvidenceWriter, PathManager
 from ingrav.foundation.storage.exporters import ExportReport, StorageExporter
 from ingrav.foundation.storage.roi_store import ROIState, ROIStore, ROIStoreError
 from ingrav.foundation.video_source.adapters import FrameImage, FrameSource, create_source
@@ -60,9 +79,16 @@ from ingrav.foundation.video_source.manager import (
     ReaderState,
 )
 from ingrav.runtime.bus import EventBus
-from ingrav.runtime.config import AppConfig, CameraConfig, CamerasConfig
+from ingrav.runtime.config import (
+    AppConfig,
+    CameraConfig,
+    CamerasConfig,
+    MultiCameraConfig,
+)
 from ingrav.runtime.roi import ROIConfig
 from ingrav.runtime.storage_config import StorageConfig
+from ingrav.usecases.inbound_goods.multicamera import MultiCameraCoordinator
+from ingrav.usecases.inbound_goods.transaction.service import InboundGoodsService
 
 LOGGER = logging.getLogger(__name__)
 
@@ -104,6 +130,7 @@ class VisionEngine:
         storage_config: StorageConfig | None = None,
     ) -> None:
         self._app_config = app_config
+        self._cameras_config = cameras_config
         self._cameras = {camera.id: camera for camera in cameras_config.cameras}
         self._source_factory = source_factory or create_source
         self._backend_factory = backend_factory or _build_backend
@@ -111,6 +138,8 @@ class VisionEngine:
         self._roi_lock = threading.Lock()
         self._storage_config = storage_config
         self._detection_recorder: DetectionRecorder | None = None
+        self._tracklet_recorder: TrackletRecorder | None = None
+        self._multicamera: MultiCameraCoordinator | None = None
         self._record_store: RecordStore | None = None
         self._storage_error: str | None = None
         self._export_thread: threading.Thread | None = None
@@ -159,11 +188,13 @@ class VisionEngine:
         self._restore_rois()
         self._start_detection_storage()
         for camera in self._cameras.values():
+            if not camera.enabled:
+                continue
             self._readers[camera.id] = self._build_reader(camera)
         for reader in self._readers.values():
             reader.start()
         for camera in self._cameras.values():
-            if camera.detector.backend != "none":
+            if camera.enabled and camera.detector.backend != "none":
                 self._workers[camera.id] = self._build_worker(camera)
         if self.anpr_enabled:
             self._start_anpr_workers()
@@ -220,6 +251,8 @@ class VisionEngine:
             return
         store: RecordStore | None = None
         recorder: DetectionRecorder | None = None
+        tracklet_recorder: TrackletRecorder | None = None
+        multicamera: MultiCameraCoordinator | None = None
         try:
             store = RecordStore(self._storage_config.db_path)
             config = self._storage_config
@@ -236,10 +269,25 @@ class VisionEngine:
                 jpeg_quality=config.image_quality,
                 min_free_gb=config.min_free_gb,
             )
+            multicamera = self._build_multicamera(store, evidence_root=config.evidence_root)
+            tracklet_recorder = TrackletRecorder(
+                TrackletJournal(store),
+                on_closed=(self._on_tracklets_closed if multicamera is not None else None),
+            )
             for camera in self._cameras.values():
-                if camera.detector.backend == "none":
+                if not camera.enabled or camera.detector.backend == "none":
                     continue
                 detector = camera.detector
+                tracker_settings = load_tracking_settings(detector.tracker_cfg)
+                # One tracker buffer in seconds plus a margin for the sampled
+                # clock; provisional until measured on site footage.
+                close_after_s = (
+                    tracker_settings.track_buffer_frames / camera.sampling.sample_fps + 1.0
+                )
+                tracklet_recorder.register_camera(
+                    camera.id,
+                    close_after_s=close_after_s,
+                )
                 recorder.start_model_run(
                     camera.id,
                     model_id=detector.model,
@@ -259,6 +307,11 @@ class VisionEngine:
                 "Detection storage unavailable; continuing without Module 03 persistence: %s",
                 exc,
             )
+            if tracklet_recorder is not None:
+                try:
+                    tracklet_recorder.finish()
+                except Exception:  # pragma: no cover - best effort
+                    LOGGER.debug("tracklet recorder shutdown failed during startup")
             if recorder is not None:
                 try:
                     recorder.finish()
@@ -272,6 +325,8 @@ class VisionEngine:
             return
         self._record_store = store
         self._detection_recorder = recorder
+        self._tracklet_recorder = tracklet_recorder
+        self._multicamera = multicamera
         self._storage_error = None
         self._export_status = {
             "enabled": self._storage_config.csv_auto_export
@@ -283,6 +338,62 @@ class VisionEngine:
         }
         if self._storage_config.csv_auto_export:
             self._start_export_thread()
+
+    def _build_multicamera(
+        self,
+        store: RecordStore,
+        *,
+        evidence_root: Path,
+    ) -> MultiCameraCoordinator | None:
+        """Wire one-visit orchestration when a gate camera is configured.
+
+        Returns ``None`` when association is off or no enabled camera has the
+        gate-entry role: a topology without an entry point would only collect
+        candidates that can never become a transaction.
+        """
+        config = self._cameras_config
+        policy_config = config.multicamera or MultiCameraConfig()
+        if policy_config.association_mode == "off":
+            return None
+        roles: dict[str, str] = {}
+        for camera in config.cameras:
+            if camera.enabled and camera.role:
+                roles[camera.id] = camera.role
+        if "gate_entry" not in roles.values():
+            return None
+        transitions = tuple(
+            AssociationTransition(
+                transition.from_camera,
+                transition.to_camera,
+                transition.min_travel_s,
+                transition.max_travel_s,
+            )
+            for transition in (config.camera_network.transitions if config.camera_network else ())
+        )
+        overlaps = frozenset(frozenset(group.cameras) for group in (config.overlap_groups or ()))
+        policy = AssociationPolicy(
+            mode=AssociationMode(policy_config.association_mode),
+            plate_match_min_conf=policy_config.plate_match_min_conf,
+            ambiguity_margin=policy_config.ambiguity_margin,
+            max_candidates=policy_config.max_candidates,
+        )
+        writer = EvidenceWriter(EvidenceRepository(store), PathManager(evidence_root))
+        inbound = InboundGoodsService(
+            store,
+            writer,
+            site_timezone=self._app_config.timezone,
+        )
+        return MultiCameraCoordinator(
+            visits=VisitRepository(store),
+            candidates=AssociationCandidateRepository(store),
+            journal=TrackletJournal(store),
+            association=AssociationService(
+                CameraTopology(transitions=transitions, overlap_pairs=overlaps),
+                policy,
+            ),
+            inbound=inbound,
+            camera_roles=roles,
+        )
 
     def _start_export_thread(self) -> None:
         """Regenerate CSV exports periodically without touching the video loop."""
@@ -325,15 +436,23 @@ class VisionEngine:
 
     def _stop_detection_storage(self) -> None:
         recorder = self._detection_recorder
+        tracklet_recorder = self._tracklet_recorder
         store = self._record_store
         config = self._storage_config
         self._detection_recorder = None
+        self._tracklet_recorder = None
         self._record_store = None
         self._export_stop.set()
         export_thread = self._export_thread
         if export_thread is not None:
             export_thread.join(timeout=3.0)
         self._export_thread = None
+        if tracklet_recorder is not None:
+            try:
+                tracklet_recorder.finish()
+            except Exception:  # pragma: no cover - shutdown best effort
+                LOGGER.warning("tracklet recorder shutdown failed")
+        self._multicamera = None
         if recorder is not None:
             recorder.finish()
         if store is not None and config is not None and config.export_on_shutdown:
@@ -369,13 +488,24 @@ class VisionEngine:
         recorder = self._detection_recorder
         if recorder is not None:
             recorder.accept(camera_id, packet, tracked)
+        tracklet_recorder = self._tracklet_recorder
+        if tracklet_recorder is not None:
+            tracklet_recorder.accept(camera_id, packet, tracked)
         if self.anpr_enabled:
             self._anpr_result_callback(camera_id, packet, tracked)
+
+    def _on_tracklets_closed(self, tracklets: tuple[VehicleTracklet, ...]) -> None:
+        """Hand closed camera-local tracklets to visit orchestration."""
+        coordinator = self._multicamera
+        if coordinator is not None:
+            coordinator.on_closed(tracklets)
 
     def storage_health(self) -> dict[str, object]:
         """Report Module 03 availability without exposing paths or plate text."""
         if self._detection_recorder is not None:
             result = self._detection_recorder.health()
+            if self._tracklet_recorder is not None:
+                result["tracklets"] = self._tracklet_recorder.health()
             result["export"] = dict(self._export_status)
             return result
         if self._storage_config is None:
@@ -420,7 +550,7 @@ class VisionEngine:
     def _start_anpr_workers(self) -> None:
         self._anpr_worker_errors.clear()
         for camera in self._cameras.values():
-            if camera.detector.backend == "none":
+            if not camera.enabled or camera.detector.backend == "none":
                 continue
             try:
                 self._anpr_workers[camera.id] = self._build_anpr_worker(camera)
@@ -467,6 +597,16 @@ class VisionEngine:
     def _build_worker(self, camera: CameraConfig) -> LiveDetectionWorker:
         detector = camera.detector
         recorder = self._detection_recorder
+        tracklet_recorder = self._tracklet_recorder
+        settings = load_tracking_settings(detector.tracker_cfg)
+        tracker = create_local_tracker(settings)
+        LOGGER.info(
+            "Local tracker: camera=%s kind=%s cfg=%s buffer=%d samples",
+            camera.id,
+            settings.kind,
+            detector.tracker_cfg,
+            settings.track_buffer_frames,
+        )
         return LiveDetectionWorker(
             camera.id,
             self._backend_factory(camera),
@@ -476,8 +616,14 @@ class VisionEngine:
             sample_fps=camera.sampling.sample_fps,
             imgsz_min=detector.imgsz_min,
             imgsz_max=detector.imgsz_max,
+            tracker=tracker,
             result_callback=(
-                self._on_detections if recorder is not None or self.anpr_enabled else None
+                self._on_detections
+                if recorder is not None or tracklet_recorder is not None or self.anpr_enabled
+                else None
+            ),
+            reset_callback=(
+                tracklet_recorder.reset_camera if tracklet_recorder is not None else None
             ),
         )
 
@@ -943,10 +1089,21 @@ class VisionEngine:
             },
             "detection": detection,
             "storage": self.storage_health(),
+            "multicamera": self._multicamera_health(),
             "anpr": self.anpr_health(),
             "cameras": cameras,
             "errors": errors + detector_errors,
         }
+
+    def _multicamera_health(self) -> dict[str, object]:
+        """Counts only; an association score is never reported as accuracy."""
+        coordinator = self._multicamera
+        if coordinator is None:
+            return {"enabled": False}
+        try:
+            return {"enabled": True, **coordinator.health()}
+        except Exception as exc:  # fail soft: health must not break the web layer
+            return {"enabled": True, "ok": False, "error": type(exc).__name__}
 
     def _reader_health(self, camera_id: str) -> dict[str, object]:
         reader = self._readers.get(camera_id)

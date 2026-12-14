@@ -241,8 +241,8 @@ Ultralytics specifics:
 - Device selection: `device: auto` → CUDA if available else CPU. Model name configurable (`yolo26n.pt` default).
 
 ### 6.3 Tracker configuration for sparse frames
-ByteTrack's motion model and buffers assume a steady frame cadence. We feed ~5 FPS, not 25–30, so:
-- Copy `bytetrack.yaml` to `config/bytetrack_v01.yaml`; set `track_buffer` in **sampled frames** (`≈ lost_timeout_s × sample_fps`, e.g. 3 s × 5 = 15).
+Motion models and buffers assume a steady cadence. We feed ~5 FPS, not 25–30, so:
+- INGRAV uses its own two-stage Kalman/IoU tracker (`kind: kalman_iou`) configured in `config/tracker_v01.yaml`; it is not Ultralytics ByteTrack. Set `track_buffer_frames` in **sampled updates** (`≈ lost_timeout_s × sample_fps`, e.g. 3 s × 5 = 15). See D-042.
 - Because tracking occurs in **crop space**, any change in the crop (ROI move/resize) invalidates tracker state ⇒ reset (§6.1 step 4).
 - Expect occasional ID switches; the event manager's merge window (§8.3) is the safety net.
 
@@ -507,9 +507,9 @@ cameras:
       stall_timeout_s: 5
       # file only: loop: true, pace: realtime|max, start_time: "2026-11-11T09:00:00Z"
     detector:
-      model: models/yolo26n.pt
+      model: models/weights/vehicle_yolo26n.pt
       device: auto
-      tracker_cfg: config/bytetrack_v01.yaml
+      tracker_cfg: config/tracker_v01.yaml
       classes: [truck]           # names, resolved via model.names; try [truck, bus]
       conf: 0.35
       imgsz_min: 320

@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, cast
 
+from ingrav.capabilities.tracking.base import LocalTracker
 from ingrav.capabilities.tracking.iou import IouTracker, TrackedDetection
 from ingrav.contracts.types import PRect
 from ingrav.foundation.detection.backends import DetectionBackend, canonical_class
@@ -123,9 +124,10 @@ class LiveDetectionWorker:
         sample_fps: float = 5.0,
         imgsz_min: int = 320,
         imgsz_max: int = 960,
-        tracker: IouTracker | None = None,
+        tracker: LocalTracker | None = None,
         result_callback: Callable[[str, FramePacket, tuple[TrackedDetection, ...]], None]
         | None = None,
+        reset_callback: Callable[[str], None] | None = None,
     ) -> None:
         if sample_fps <= 0.0:
             raise ValueError("sample_fps must be > 0")
@@ -139,6 +141,7 @@ class LiveDetectionWorker:
         self._imgsz_max = imgsz_max
         self._tracker = tracker or IouTracker()
         self._result_callback = result_callback
+        self._reset_callback = reset_callback
         self._state_lock = threading.Lock()
         self._state = LiveDetectionState(
             camera_id=camera_id,
@@ -234,7 +237,7 @@ class LiveDetectionWorker:
         while not self._stop_event.is_set():
             if self._reset_event.is_set():
                 self._reset_event.clear()
-                self._tracker.reset()
+                self._reset_tracker()
                 roi_version = None
                 monitor_key = None
                 self._publish(status="starting", detections=(), error=None)
@@ -242,7 +245,7 @@ class LiveDetectionWorker:
             state = self._roi_state()
             if not state.roi.enabled:
                 if self.latest().status != "disarmed":
-                    self._tracker.reset()
+                    self._reset_tracker()
                     self._publish(
                         status="disarmed",
                         detections=(),
@@ -258,11 +261,11 @@ class LiveDetectionWorker:
             monitor = self._monitor_config()
             key = (tuple(monitor.classes), monitor.conf)
             if monitor_key is not None and key != monitor_key:
-                self._tracker.reset()
+                self._reset_tracker()
             monitor_key = key
 
             if roi_version is not None and state.version != roi_version:
-                self._tracker.reset()
+                self._reset_tracker()
             roi_version = state.version
 
             packet = self._reader.latest_frame(timeout_s=0.5, after_seq=last_seq)
@@ -319,7 +322,7 @@ class LiveDetectionWorker:
                 return
             if self._reset_event.is_set():
                 self._reset_event.clear()
-                self._tracker.reset()
+                self._reset_tracker()
                 roi_version = None
                 monitor_key = None
                 self._publish(status="starting", detections=(), error=None)
@@ -327,7 +330,7 @@ class LiveDetectionWorker:
 
             current_state = self._roi_state()
             if current_state.version != roi_version or not current_state.roi.enabled:
-                self._tracker.reset()
+                self._reset_tracker()
                 roi_version = current_state.version
                 if not current_state.roi.enabled:
                     self._publish(
@@ -373,6 +376,15 @@ class LiveDetectionWorker:
                 self._stop_event.wait(wait_s)
 
     # -- helpers -------------------------------------------------------
+    def _reset_tracker(self) -> None:
+        """Reset local tracks and close their tracklets via the callback."""
+        self._tracker.reset()
+        if self._reset_callback is not None:
+            try:
+                self._reset_callback(self._camera_id)
+            except Exception:  # fail soft: storage must not stop detection
+                LOGGER.exception("Tracker reset callback failed: camera=%s", self._camera_id)
+
     def _publish(self, **changes: object) -> None:
         with self._state_lock:
             updated = replace(
