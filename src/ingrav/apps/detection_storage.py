@@ -30,6 +30,7 @@ from ingrav.capabilities.tracking.iou import TrackedDetection
 from ingrav.contracts.records import EvidenceStatus
 from ingrav.contracts.taxonomy import class_directory_name
 from ingrav.contracts.types import Box, PRect
+from ingrav.foundation.storage.archive.outbox import ArchiveOutbox
 from ingrav.foundation.storage.codec import sharpness
 from ingrav.foundation.storage.database.detections import DetectionRepository, ModelRunRepository
 from ingrav.foundation.storage.database.records import RecordStore
@@ -107,6 +108,7 @@ class DetectionRecorder:
         jpeg_quality: int = 90,
         min_free_gb: float = 0.0,
         queue_size: int = _DEFAULT_QUEUE_SIZE,
+        archive_outbox: ArchiveOutbox | None = None,
     ) -> None:
         if capture_interval_s <= 0:
             raise ValueError("capture_interval_s must be > 0")
@@ -132,6 +134,7 @@ class DetectionRecorder:
         self.max_images_per_track = max_images_per_track
         self.save_detection_crops = save_detection_crops
         self.save_annotated_frames = save_annotated_frames
+        self.archive_outbox = archive_outbox
         self._best_idle_s = max(0.25, min(capture_interval_s, 5.0))
         self._lock = threading.Lock()
         self._run_ids: dict[str, str] = {}
@@ -146,6 +149,8 @@ class DetectionRecorder:
         self._images_failed = 0
         self._images_skipped = 0
         self._annotated_stored = 0
+        self._archive_queued = 0
+        self._archive_failed = 0
         self._queue: queue.Queue[_CaptureJob | None] = queue.Queue(maxsize=queue_size)
         self._stopping = threading.Event()
         self._finished = threading.Event()
@@ -241,6 +246,10 @@ class DetectionRecorder:
                     "failed": self._images_failed,
                     "skipped": self._images_skipped,
                     "annotated": self._annotated_stored,
+                },
+                "archive_enqueue": {
+                    "queued": self._archive_queued,
+                    "failed": self._archive_failed,
                 },
                 "last_error": self._last_error,
             }
@@ -430,6 +439,7 @@ class DetectionRecorder:
                     evidence_path=evidence.rel_path,
                     evidence_status=evidence.status.value,
                 )
+            self._queue_archive(job.camera_id, evidence.evidence_id)
             self._store_annotated(job, detection_id)
             return True
         with self._lock:
@@ -480,6 +490,7 @@ class DetectionRecorder:
         if evidence.status is EvidenceStatus.STORED:
             with self._lock:
                 self._annotated_stored += 1
+            self._queue_archive(job.camera_id, evidence.evidence_id)
         else:
             with self._lock:
                 self._images_failed += 1
@@ -488,6 +499,22 @@ class DetectionRecorder:
                 job.camera_id,
                 RuntimeError(evidence.error or "annotated evidence write failed"),
             )
+
+    def _queue_archive(self, camera_id: str, evidence_id: str) -> None:
+        """Queue one stored detection image for the permanent archive, fail-soft."""
+        outbox = self.archive_outbox
+        if outbox is None:
+            return
+        try:
+            record = outbox.enqueue(evidence_id)
+        except Exception as exc:  # fail soft: local evidence is already safe
+            with self._lock:
+                self._archive_failed += 1
+            self._warn("archive enqueue", camera_id, exc)
+            return
+        if record is not None:
+            with self._lock:
+                self._archive_queued += 1
 
     def _record_best(self, job: _CaptureJob, detection_id: int | None) -> None:
         if job.crop is None:

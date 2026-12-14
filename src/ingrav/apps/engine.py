@@ -26,6 +26,7 @@ from numpy.typing import NDArray
 from ingrav import __version__
 from ingrav.apps.cli.live import LiveDetectionState, LiveDetectionWorker
 from ingrav.apps.detection_storage import DetectionRecorder
+from ingrav.apps.drive_archive import DriveArchiveWorker
 from ingrav.apps.tracklet_storage import TrackletRecorder
 from ingrav.capabilities.anpr.aggregate.aggregator import ConsensusPolicy
 from ingrav.capabilities.anpr.config import AnprConfig
@@ -61,6 +62,12 @@ from ingrav.contracts.geometry import choose_imgsz, padded_crop
 from ingrav.contracts.types import PlateRecord, PRect, TrackedVehicle
 from ingrav.foundation.detection.backends import DetectionBackend, create_backend
 from ingrav.foundation.detection.settings import MonitorConfig
+from ingrav.foundation.storage.archive import (
+    ArchiveOutbox,
+    ArchiveService,
+    DriveGateway,
+    GoogleDriveGateway,
+)
 from ingrav.foundation.storage.database import (
     DATABASE_FILENAME,
     AssociationCandidateRepository,
@@ -86,7 +93,7 @@ from ingrav.runtime.config import (
     MultiCameraConfig,
 )
 from ingrav.runtime.roi import ROIConfig
-from ingrav.runtime.storage_config import StorageConfig
+from ingrav.runtime.storage_config import DriveArchiveConfig, StorageConfig
 from ingrav.usecases.inbound_goods.multicamera import MultiCameraCoordinator
 from ingrav.usecases.inbound_goods.transaction.service import InboundGoodsService
 
@@ -128,6 +135,7 @@ class VisionEngine:
         event_bus: EventBus | None = None,
         plate_store: PlateStore | None = None,
         storage_config: StorageConfig | None = None,
+        drive_gateway_factory: Callable[[DriveArchiveConfig], DriveGateway] | None = None,
     ) -> None:
         self._app_config = app_config
         self._cameras_config = cameras_config
@@ -142,6 +150,9 @@ class VisionEngine:
         self._multicamera: MultiCameraCoordinator | None = None
         self._record_store: RecordStore | None = None
         self._storage_error: str | None = None
+        self._archive_worker: DriveArchiveWorker | None = None
+        self._archive_error: str | None = None
+        self._drive_gateway_factory = drive_gateway_factory
         self._export_thread: threading.Thread | None = None
         self._export_stop = threading.Event()
         self._export_status: dict[str, object] = {"enabled": False}
@@ -253,9 +264,12 @@ class VisionEngine:
         recorder: DetectionRecorder | None = None
         tracklet_recorder: TrackletRecorder | None = None
         multicamera: MultiCameraCoordinator | None = None
+        archive_outbox: ArchiveOutbox | None = None
         try:
             store = RecordStore(self._storage_config.db_path)
             config = self._storage_config
+            if config.drive.enabled:
+                archive_outbox = ArchiveOutbox(store)
             recorder = DetectionRecorder(
                 store,
                 config.evidence_root,
@@ -268,6 +282,7 @@ class VisionEngine:
                 image_format=config.image_format,
                 jpeg_quality=config.image_quality,
                 min_free_gb=config.min_free_gb,
+                archive_outbox=archive_outbox,
             )
             multicamera = self._build_multicamera(store, evidence_root=config.evidence_root)
             tracklet_recorder = TrackletRecorder(
@@ -328,6 +343,10 @@ class VisionEngine:
         self._tracklet_recorder = tracklet_recorder
         self._multicamera = multicamera
         self._storage_error = None
+        self._archive_worker = None
+        self._archive_error = None
+        if archive_outbox is not None:
+            self._start_archive_worker(store, self._storage_config, archive_outbox)
         self._export_status = {
             "enabled": self._storage_config.csv_auto_export
             or self._storage_config.export_on_shutdown,
@@ -338,6 +357,60 @@ class VisionEngine:
         }
         if self._storage_config.csv_auto_export:
             self._start_export_thread()
+
+    def _start_archive_worker(
+        self,
+        store: RecordStore,
+        config: StorageConfig,
+        outbox: ArchiveOutbox,
+    ) -> None:
+        """Start the permanent Drive uploader, fail-soft and isolated."""
+        try:
+            factory = self._drive_gateway_factory
+            if factory is not None:
+                gateway = factory(config.drive)
+            else:
+                gateway = GoogleDriveGateway(
+                    config.drive.credentials_file,
+                    config.drive.token_file,
+                    timeout_s=config.drive.timeout_s,
+                )
+            service = ArchiveService(
+                outbox,
+                EvidenceRepository(store),
+                PathManager(config.evidence_root),
+                gateway,
+                root_folder_id=config.drive.root_folder_id,
+                expected_account_email=config.drive.account_email,
+                delete_local=config.drive.delete_local,
+                max_attempts=config.drive.max_attempts,
+                backoff_base_s=config.drive.backoff_base_s,
+                backoff_max_s=config.drive.backoff_max_s,
+            )
+            worker = DriveArchiveWorker(
+                service,
+                outbox,
+                interval_s=config.drive.upload_interval_s,
+                batch_size=config.drive.batch_size,
+                max_attempts=config.drive.max_attempts,
+                lease_s=config.drive.lease_s,
+            )
+            worker.start()
+        except Exception as exc:  # fail soft: detection storage stays available
+            self._archive_error = f"{type(exc).__name__}: {exc}"[:300]
+            LOGGER.error(
+                "Drive archive unavailable; evidence stays local: %s",
+                exc,
+            )
+            return
+        self._archive_worker = worker
+        LOGGER.info(
+            "Drive archive started: account=%s batch=%d interval=%.0fs delete_local=%s",
+            config.drive.account_email,
+            config.drive.batch_size,
+            config.drive.upload_interval_s,
+            config.drive.delete_local,
+        )
 
     def _build_multicamera(
         self,
@@ -437,10 +510,12 @@ class VisionEngine:
     def _stop_detection_storage(self) -> None:
         recorder = self._detection_recorder
         tracklet_recorder = self._tracklet_recorder
+        archive_worker = self._archive_worker
         store = self._record_store
         config = self._storage_config
         self._detection_recorder = None
         self._tracklet_recorder = None
+        self._archive_worker = None
         self._record_store = None
         self._export_stop.set()
         export_thread = self._export_thread
@@ -455,6 +530,8 @@ class VisionEngine:
         self._multicamera = None
         if recorder is not None:
             recorder.finish()
+        if archive_worker is not None:
+            archive_worker.stop(timeout=5.0)
         if store is not None and config is not None and config.export_on_shutdown:
             try:
                 report = StorageExporter(
@@ -507,6 +584,7 @@ class VisionEngine:
             if self._tracklet_recorder is not None:
                 result["tracklets"] = self._tracklet_recorder.health()
             result["export"] = dict(self._export_status)
+            result["archive"] = self._archive_health()
             return result
         if self._storage_config is None:
             return {"enabled": False, "reason": "not_configured"}
@@ -516,6 +594,28 @@ class VisionEngine:
             "enabled": True,
             "ok": False,
             "error": self._storage_error or "not_started",
+            "archive": self._archive_health(),
+        }
+
+    def _archive_health(self) -> dict[str, object]:
+        """Report Drive archive readiness without credentials or paths."""
+        worker = self._archive_worker
+        if worker is not None:
+            try:
+                return worker.health()
+            except Exception as exc:  # fail soft: health must not break the web layer
+                return {
+                    "enabled": True,
+                    "ok": False,
+                    "error": type(exc).__name__,
+                }
+        config = self._storage_config
+        if config is None or not config.drive.enabled:
+            return {"enabled": False}
+        return {
+            "enabled": True,
+            "ok": False,
+            "error": self._archive_error or "not_started",
         }
 
     def _start_anpr_store(self) -> None:

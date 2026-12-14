@@ -272,6 +272,41 @@ CORE_MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        5,
+        "create_archive_outbox",
+        (
+            """
+            CREATE TABLE IF NOT EXISTS archive_outbox (
+              archive_id INTEGER PRIMARY KEY AUTOINCREMENT,
+              evidence_id TEXT NOT NULL UNIQUE,
+              state TEXT NOT NULL CHECK (state IN
+                ('pending', 'uploading', 'retry', 'verified', 'local_deleted', 'failed')),
+              attempts INTEGER NOT NULL DEFAULT 0,
+              next_attempt_at TEXT NOT NULL,
+              lease_until TEXT,
+              drive_file_id TEXT,
+              drive_parent_id TEXT,
+              drive_name TEXT,
+              remote_size INTEGER,
+              remote_md5 TEXT,
+              last_error TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              verified_at TEXT,
+              local_deleted_at TEXT
+            )
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_archive_due
+              ON archive_outbox(state, next_attempt_at)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_archive_drive_file
+              ON archive_outbox(drive_file_id)
+            """,
+        ),
+    ),
 )
 
 PLATE_MIGRATIONS: tuple[Migration, ...] = (

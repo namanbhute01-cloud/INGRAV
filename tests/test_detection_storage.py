@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 import pytest
 
+from drive_fakes import DRIVE_ACCOUNT, FakeDriveGateway
 from ingrav.apps.detection_storage import DetectionRecorder
 from ingrav.apps.engine import VisionEngine
 from ingrav.capabilities.tracking.iou import TrackedDetection
@@ -33,7 +34,7 @@ from ingrav.runtime.config import (
     WebConfig,
 )
 from ingrav.runtime.roi import ROIConfig
-from ingrav.runtime.storage_config import StorageConfig
+from ingrav.runtime.storage_config import DriveArchiveConfig, StorageConfig
 
 WHEN = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
 
@@ -397,6 +398,7 @@ def _engine(
     *,
     script: Callable[[FrameImage, int], list[Detection]] = _fake_script,
     classes: list[str] | None = None,
+    drive_factory: Callable[[DriveArchiveConfig], object] | None = None,
 ) -> VisionEngine:
     app_config = AppConfig(
         timezone="UTC",
@@ -420,6 +422,7 @@ def _engine(
         CamerasConfig(cameras=[camera]),
         backend_factory=lambda _camera: FakeBackend(script=script),
         storage_config=storage,
+        drive_gateway_factory=drive_factory,  # type: ignore[arg-type]
     )
 
 
@@ -572,3 +575,67 @@ def test_disabled_storage_leaves_the_engine_unchanged(sample_clip: Path, tmp_pat
     finally:
         engine.stop()
     assert not storage.db_path.exists()
+
+
+def test_engine_archives_detection_evidence_then_deletes_the_local_copy(
+    sample_clip: Path, tmp_path: Path
+) -> None:
+    from ingrav.foundation.storage.archive.outbox import ArchiveOutbox
+
+    drive = DriveArchiveConfig(
+        enabled=True,
+        root_folder_id="drive-root",
+        account_email=DRIVE_ACCOUNT,
+        upload_interval_s=0.05,
+        batch_size=5,
+        lease_s=60.0,
+    )
+    storage = StorageConfig(
+        db_path=tmp_path / "site.db",
+        evidence_root=tmp_path / "events",
+        export_root=tmp_path / "exports",
+        detections_policy="all",
+        export_on_shutdown=False,
+        drive=drive,
+    )
+    gateway = FakeDriveGateway()
+    gateway.folders[("INGRAV_ARCHIVE", None)] = "drive-root"
+    engine = _engine(
+        tmp_path,
+        str(sample_clip),
+        storage,
+        drive_factory=lambda _config: gateway,
+    )
+    engine.start()
+    try:
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            archive = engine.storage_health().get("archive", {})
+            outbox = archive.get("outbox", {}) if isinstance(archive, dict) else {}
+            if isinstance(outbox, dict) and outbox.get("local_deleted", 0) > 0:
+                break
+            time.sleep(0.05)
+        else:  # pragma: no cover - only on a very slow machine
+            raise AssertionError("engine never archived a detection image")
+        health = engine.storage_health()["archive"]
+        assert health["enabled"] is True
+        assert health["ready"] is True
+    finally:
+        engine.stop()
+
+    assert gateway.uploads
+    assert all(
+        gateway.folder_path(str(upload["parent_id"]))[:2] == ("INGRAV_ARCHIVE", "detections")
+        for upload in gateway.uploads
+    )
+    store = RecordStore(storage.db_path)
+    try:
+        outbox = ArchiveOutbox(store)
+        deleted = [item for item in outbox.list_all() if item.status.value == "local_deleted"]
+        assert deleted
+        evidence = {item.evidence_id: item for item in EvidenceRepository(store).list_all()}
+        for item in deleted:
+            assert not (storage.evidence_root / evidence[item.evidence_id].rel_path).exists()
+        assert len(gateway.uploads) >= len(deleted)
+    finally:
+        store.close()

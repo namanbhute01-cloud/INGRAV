@@ -32,6 +32,13 @@ mirage = ["cactus-compute==4.2.6"]
 anpr-fast = ["fast-alpr==0.4.0", "fast-plate-ocr==1.1.0"]
 # General scene-text OCR comparison candidate (Apache-2.0).  Not plate-specific.
 anpr-rapid = ["rapidocr-onnxruntime==1.4.4"]
+# Permanent Google Drive archive.  Credentials and tokens live outside Git.
+drive = [
+    "google-api-python-client>=2.149,<3",
+    "google-auth>=2.38,<3",
+    "google-auth-httplib2>=0.2,<1",
+    "google-auth-oauthlib>=1.2.1,<2",
+]
 # Module 01 comparison installs both backends.
 detection-core = ["ultralytics==8.4.211", "cactus-compute==4.2.6"]
 dev = [
@@ -54,6 +61,7 @@ ingrav-detection = "ingrav.apps.cli.detection_cli:main"
 ingrav-anpr = "ingrav.capabilities.anpr.main:main"
 ingrav-inbound = "ingrav.apps.cli.inbound_cli:main"
 ingrav-storage = "ingrav.apps.cli.storage_cli:main"
+ingrav-drive = "ingrav.apps.cli.drive_cli:main"
 # Deprecated names kept for one release.
 industrial-vision = "industrial_vision.main:main"
 detection-core = "detection_core.main:main"
@@ -117,4 +125,8 @@ pretty = true
 
 [[tool.mypy.overrides]]
 module = ["psutil", "cactus", "ultralytics", "ultralytics.*", "rapidocr_onnxruntime"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["google", "google.*", "google_auth_oauthlib", "google_auth_oauthlib.*", "googleapiclient", "googleapiclient.*", "httplib2"]
 ignore_missing_imports = true

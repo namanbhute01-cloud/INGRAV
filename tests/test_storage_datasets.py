@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from ingrav.contracts.types import Box
+from ingrav.foundation.storage.archive.outbox import ArchiveOutbox
 from ingrav.foundation.storage.database.detections import (
     DetectionRepository,
     ModelRunRepository,
@@ -156,6 +157,42 @@ def test_evidence_index_omits_paths_for_missing_files(
         row = next(csv.DictReader(handle))
     assert row["file_path"] == ""
     assert row["status"] == "stored"
+
+
+def test_archive_state_and_drive_ids_are_exported(
+    populated: StorageExporter, store: RecordStore, tmp_path: Path
+) -> None:
+    evidence = EvidenceRepository(store).list_all()[0]
+    outbox = ArchiveOutbox(store)
+    assert outbox.enqueue(evidence.evidence_id, now=WHEN) is not None
+    outbox.mark_verified(
+        evidence.evidence_id,
+        drive_file_id="drive-123",
+        drive_parent_id="folder-trucks",
+        drive_name="crop.jpg",
+        remote_size=1234,
+        remote_md5="a" * 32,
+        now=WHEN,
+    )
+    outbox.mark_local_deleted(evidence.evidence_id, now=WHEN)
+    (tmp_path / "events" / evidence.rel_path).unlink()
+
+    report = populated.export_all()
+
+    assert report.missing_files == 0
+    with (tmp_path / "exports" / "detections.csv").open(encoding="utf-8", newline="") as handle:
+        detection = next(csv.DictReader(handle))
+    assert detection["archive_state"] == "local_deleted"
+    assert detection["archive_drive_file_id"] == "drive-123"
+    assert detection["archive_verified_at"]
+    assert detection["archive_local_deleted_at"]
+    assert detection["evidence_file_exists"] == "no"
+
+    with (tmp_path / "exports" / "evidence_index.csv").open(encoding="utf-8", newline="") as handle:
+        index = next(csv.DictReader(handle))
+    assert index["file_path"] == ""
+    assert index["archive_state"] == "local_deleted"
+    assert index["archive_drive_file_id"] == "drive-123"
 
 
 def test_csv_quotes_fields_and_guards_formulas(

@@ -834,3 +834,51 @@ The association score is a ranking heuristic, not a probability or an accuracy
 metric. Visits stay `open` in this change: no automatic timeout closes a visit,
 and there is no global vehicle identity across separate visits; a later
 plate-confirmed re-identification is a separate concern.
+
+## D-047 — Drive is the permanent image archive; local deletion follows verification
+
+**Status:** accepted (2026-12-14); implemented, live Drive authorization pending
+
+The owner wants accepted detection images archived permanently in the Drive of
+`datastorage846@gmail.com`, grouped by class, while SQLite remains the metadata
+source of truth. The local detection folders are therefore staging only.
+
+- **Transport and scope.** Google Drive API v3 through the official client
+  libraries, desktop OAuth with PKCE and the narrow
+  `https://www.googleapis.com/auth/drive.file` scope. The OAuth client JSON and
+  token are files outside Git; no credential is copied from Vibe Alchemist.
+- **Layout.** `INGRAV_ARCHIVE/detections/{plural-class}/`,
+  `INGRAV_ARCHIVE/records/{INV-...}/` and `INGRAV_ARCHIVE/exports/`. The class
+  folders mirror the local `cars`/`trucks`/`buses`/`unknown` grouping; custom
+  safe classes keep their own folder. The canonical singular class remains in
+  `evidence_files.class_name`.
+- **Durable state.** Core migration 5 adds `archive_outbox` with states
+  `pending`, `uploading`, `retry`, `verified`, `local_deleted` and `failed`.
+  `evidence_files.status` keeps its staged-write meaning; the archive lifecycle
+  is separate. Claims use a lease, expired leases return to `retry`, and only
+  exhausted retries become `failed`.
+- **No delete before proof.** The uploader re-hashes the local file, reserves a
+  Drive file id before uploading, attaches the stable `EV-` id and SHA-256 in
+  `appProperties`, then verifies remote id, parent, filename, size, MD5 and the
+  recorded SHA-256. Only a fully verified copy marks `verified`; the local file
+  is deleted next and the row becomes `local_deleted`. A transient or permanent
+  failure leaves the local file in place.
+- **Duplicate safety.** A retry searches the reserved file id and then the
+  evidence property, adopting an uncertain earlier upload rather than creating
+  a second copy. A pre-generated file id lets Drive reject a duplicate create.
+- **Isolation.** The bounded `DriveArchiveWorker` is independent of inference,
+  camera readers and the detection storage worker. Authentication/root failures
+  pause the queue without consuming attempts; every cycle is fail-soft.
+- **Operator control.** `ingrav-drive auth|init|status|drain|retry|enqueue`
+  owns setup and recovery. `STORAGE_DRIVE_DELETE_LOCAL=false` keeps a local
+  mirror after verification. `ingrav-drive init` writes a tiny test image per
+  class and trashes it; normal archival never deletes a remote file.
+- **Validation.** Behaviour is covered with an in-memory Drive gateway and real
+  temp SQLite/JPEG files. Live Google authorization, quota and owner-footage
+  throughput are not yet measured, so no archive performance or retention
+  claim is made.
+
+This deliberately improves on Vibe Alchemist's flow, which uploads to one
+folder and deletes the local file immediately after the upload call, and whose
+public repository tracked credential files. INGRAV verifies first, retries
+durably, keeps class folders and never commits secrets.

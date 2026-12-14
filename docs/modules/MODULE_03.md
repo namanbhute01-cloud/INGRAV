@@ -1,8 +1,9 @@
 # Module 03 — Storage, evidence and exports
 
 **State:** implemented for records, evidence, detections, model runs, live
-detection persistence and database-driven CSV exports. Retention jobs, outbox
-delivery and backup/restore APIs remain open.
+detection persistence, database-driven CSV exports and the optional permanent
+Google Drive archive. Local retention/purge and backup/restore APIs remain
+open.
 
 Module 03 is the only component that writes evidence files, SQLite rows or
 dataset exports. Foundation modules stay siblings: detection and video source
@@ -19,7 +20,9 @@ never import storage; the app layer composes them.
 | Image codec | `foundation/storage/codec.py` — the only storage file importing OpenCV, lazily |
 | Exports | `foundation/storage/exporters/` — atomic CSV, JSONL, JSON, formula guard |
 | Live wiring | `apps/detection_storage.py` — bounded queue + storage worker |
-| Operator CLI | `apps/cli/storage_cli.py` — `ingrav-storage export|health` |
+| Permanent archive | `foundation/storage/archive/` — Drive layout, durable outbox, uploader, verification |
+| Archive wiring | `apps/drive_archive.py` — bounded background Drive worker |
+| Operator CLI | `apps/cli/storage_cli.py` — `ingrav-storage export|health`; `apps/cli/drive_cli.py` — `ingrav-drive` |
 
 SQLite is the source of truth. CSV, JSONL, receipts and manifests are
 generated artefacts and are never edited by hand.
@@ -122,6 +125,37 @@ and `reject_others()` closes competing suggestions after a decision.
 
 Existing databases are upgraded in place; older rows keep `NULL` in the new
 columns and remain readable.
+
+Core migration 5 adds the durable upload queue used when the permanent Google
+Drive archive is enabled:
+
+```sql
+archive_id INTEGER PRIMARY KEY AUTOINCREMENT,
+evidence_id TEXT NOT NULL UNIQUE,
+state TEXT NOT NULL CHECK (state IN (
+  'pending', 'uploading', 'retry', 'verified', 'local_deleted', 'failed'
+)),
+attempts INTEGER NOT NULL DEFAULT 0,
+next_attempt_at TEXT NOT NULL,
+lease_until TEXT,
+drive_file_id TEXT,
+drive_parent_id TEXT,
+drive_name TEXT,
+remote_size INTEGER,
+remote_md5 TEXT,
+last_error TEXT,
+created_at TEXT NOT NULL,
+updated_at TEXT NOT NULL,
+verified_at TEXT,
+local_deleted_at TEXT
+```
+
+The outbox is separate from `evidence_files.status`: that column keeps the
+local staged-write state (`pending`, `stored`, `failed`, `orphan`), while
+`archive_outbox.state` records the remote lifecycle. A row is enqueued only
+after evidence is `stored`. `claim()` takes a lease, `recover_stale()` returns
+an expired upload to `retry`, and `fail_exhausted()` is the only automatic
+transition to `failed`.
 
 `evidence_files.status` is one of `pending`, `stored`, `failed`, `orphan`.
 A detection row links to at most one primary evidence row through
@@ -246,9 +280,56 @@ Track state maps are bounded; stale entries are dropped when the map grows past
 - `enabled`, `ok`, `detections`, `evidence`, `evidence_status`;
 - `detections_policy`, `detection_image_mode`, `model_runs`;
 - `queue_depth`, `queue_dropped`, `images.{stored,failed,skipped,annotated}`;
+- `archive` when the Drive uploader is configured: readiness, preflight error,
+  processed/failed counters and `archive_outbox` state counts;
 - `last_error` and the CSV `export` status.
 
-No paths or plate text are exposed.
+No paths, credentials or plate text are exposed.
+
+### 4.4 Permanent Google Drive archive
+
+When `STORAGE_DRIVE_ENABLED=true`, the local detection folders are staging
+only. The flow is deliberately ordered so evidence is never lost:
+
+1. the storage worker writes and marks the crop `stored`;
+2. `DetectionRecorder` enqueues its evidence id in `archive_outbox`
+   (`pending`); an enqueue failure is counted but never fails the local write;
+3. the Drive worker preflights the authorized account and root folder, then
+   claims a bounded batch with a lease (`uploading`);
+4. the service re-hashes the local file, resolves the class folder, reserves a
+   Drive file id, and uploads with the stable `ingrav_evidence_id` property;
+5. it verifies the remote id, parent, filename, size, MD5 and recorded SHA-256;
+6. only then does it mark `verified`, delete the local file and mark
+   `local_deleted`.
+
+Transient Drive errors keep the local file and schedule an exponential retry.
+A permanent error is `failed`; the local file stays. Authentication/root
+failures release the lease without consuming attempts and pause the batch. A
+retry first looks for the reserved Drive id and then for the evidence property,
+so an uncertain upload is adopted instead of duplicated. `verified` rows are
+re-cleaned on later cycles, which makes a failed local deletion recoverable.
+`STORAGE_DRIVE_DELETE_LOCAL=false` stops at `verified` and keeps a local
+mirror.
+
+The worker is independent of inference, camera readers and the detection
+storage worker. SQLite remains the metadata source of truth; the Drive copy is
+the permanent image archive. Global `EV-` ids and camera-local track ids are
+preserved unchanged. Credentials and tokens are files outside Git, and the
+only scope requested is `drive.file`.
+
+First-run setup is a one-time script:
+
+```bash
+./setup.sh --client /path/to/client_secret_....json
+```
+
+It installs the `drive` extra, runs OAuth, creates or verifies the folder tree,
+performs the class write test, and writes the enabled flag, root folder id,
+account and credential/token paths into `.env`. Re-running is safe and reuses
+an existing token/root; `--reauth` renews OAuth and `--reinit` repeats folder
+verification and the write test. The `ingrav-drive` CLI also loads `.env`, so
+`status`, `drain`, `retry` and `enqueue` use the same configuration as the
+engine.
 
 ---
 
@@ -266,6 +347,7 @@ writes it beside the images:
 | detection | id, camera, frame, track, timestamp, canonical + original class, confidence, box |
 | model | model id/version, backend, model-run id |
 | evidence | evidence id, relative path, status, file-exists flag, SHA-256, size, dimensions |
+| archive | outbox state, Drive file id, verified-at and local-deleted-at timestamps |
 | record | record id when linked |
 
 `ingrav-storage export --full` additionally writes the optional audit datasets
@@ -273,7 +355,7 @@ under `STORAGE_EXPORT_ROOT`:
 
 | File | Source | Contents |
 |---|---|---|
-| `evidence_index.csv` | `evidence_files` | evidence id, record/detection link, camera, class, kind, timestamp, relative path, SHA-256, size, dimensions, status |
+| `evidence_index.csv` | `evidence_files` | evidence id, record/detection link, camera, class, kind, timestamp, relative path, SHA-256, size, dimensions, status, archive state/drive id/verified/deleted timestamps |
 | `model_runs.csv` | `model_runs` | run id, model id/version, backend, checksum, device, imgsz, start/end, config JSON |
 | `inbound_events.csv` | closed `inbound_visit` records | the inbound use-case column contract |
 
@@ -287,8 +369,10 @@ Properties:
   `evidence_file_exists` reports the real file state honestly and missing
   files are counted, not faked.
 
-`ingrav-storage health` prints JSON row counts and missing-file details. It
-exits `0` only when SQLite is readable and no stored evidence path is broken.
+`ingrav-storage health` prints JSON row counts, archive state counts and
+missing-file details. It exits `0` only when SQLite is readable, no stored
+evidence path is broken, and no archive row has permanently failed. A local
+file removed after Drive verification is not reported as missing.
 
 `STORAGE_CSV_AUTO_EXPORT=true` regenerates the combined `detections.csv` every
 60 seconds; `STORAGE_EXPORT_ON_SHUTDOWN=true` regenerates it once during a
@@ -319,6 +403,19 @@ All values are read once at start-up by `runtime/storage_config.py`:
 | `STORAGE_CSV_AUTO_EXPORT` | `false` | boolean |
 | `STORAGE_EXPORT_ON_SHUTDOWN` | `true` | boolean |
 | `STORAGE_MIN_FREE_GB` | `5` | ≥ 0 (`0` disables the guard) |
+| `STORAGE_DRIVE_ENABLED` | `false` | boolean; requires root id and account email when true |
+| `STORAGE_DRIVE_CREDENTIALS_FILE` | `{data_dir}/credentials/google_oauth_client.json` | non-empty path outside Git |
+| `STORAGE_DRIVE_TOKEN_FILE` | `{data_dir}/credentials/google_token.json` | non-empty path outside Git |
+| `STORAGE_DRIVE_ROOT_FOLDER_ID` | empty | required when enabled |
+| `STORAGE_DRIVE_ACCOUNT_EMAIL` | `datastorage846@gmail.com` | required when enabled; must contain `@` |
+| `STORAGE_DRIVE_UPLOAD_INTERVAL_S` | `10` | > 0 |
+| `STORAGE_DRIVE_BATCH_SIZE` | `5` | ≥ 1 |
+| `STORAGE_DRIVE_MAX_ATTEMPTS` | `12` | ≥ 1 |
+| `STORAGE_DRIVE_LEASE_S` | `300` | > 0 |
+| `STORAGE_DRIVE_BACKOFF_BASE_S` | `15` | > 0 |
+| `STORAGE_DRIVE_BACKOFF_MAX_S` | `3600` | ≥ base |
+| `STORAGE_DRIVE_DELETE_LOCAL` | `true` | boolean; delete only after verification |
+| `STORAGE_DRIVE_TIMEOUT_S` | `60` | > 0 |
 
 Unknown values raise `StorageConfigError` naming the variable; values are never
 echoed. See `docs/CONFIG.md` and `.env.example`.
@@ -356,8 +453,15 @@ Storage-specific coverage:
   failed writes, two-class engine integration with real folders, rows and CSVs;
 - `tests/test_storage_datasets.py` — idempotency, quoting, formula guard,
   missing-file handling;
-- `tests/test_storage_cli.py` — combined export, optional `--full` audit CSVs and health exit codes;
-- `tests/test_storage_config.py` — defaults and invalid values.
+- `tests/test_storage_cli.py` — combined export, optional `--full` audit CSVs, health exit codes and archive state reporting;
+- `tests/test_storage_config.py` — defaults and invalid values, including `STORAGE_DRIVE_*`;
+- `tests/test_archive_outbox.py` — enqueue/backfill, leases, stale recovery, retry/exhaustion and state transitions;
+- `tests/test_archive_layout.py` — plural class folders, custom/unknown classes and record folders;
+- `tests/test_archive_verification.py` — checksums and every remote-metadata mismatch;
+- `tests/test_archive_service.py` — upload/verify/delete, uncertain-upload adoption, retries, auth release and deletion failure recovery;
+- `tests/test_archive_drive.py` — Google HTTP error classification, query escaping, MIME types and remote metadata parsing without the optional SDK;
+- `tests/test_drive_archive_worker.py` — preflight gating, bounded batches, auth pause, backfill and thread lifecycle;
+- `tests/test_drive_cli.py` — `.env` loading, `auth` refusal, `init` folders/self-test, `status`, `drain`, `retry` and `enqueue`.
 
 ### 7.2 Manual dataset run
 
@@ -416,8 +520,13 @@ confirm every `evidence_status=stored` row has a non-empty `evidence_path` and
 - Zone events do not yet create/link `inbound_visit` records; `events_only`
   persistence needs that integration, while the default `all` stores
   unassigned detections.
-- Retention, purge, backup/restore API, outbox delivery and manifest
-  verification CLI are not implemented.
+- Retention, purge and backup/restore API are not implemented.
+- The Drive archive is implemented but not yet validated against a live Google
+  Cloud project or owner footage; `auth`/`init` require a Desktop OAuth client.
+- A verified local deletion is irreversible locally; the verified Drive copy is
+  the permanent archive. `STORAGE_DRIVE_DELETE_LOCAL=false` keeps a mirror.
+- Drive `trash` is used only by the `ingrav-drive init` write test; normal
+  archival never deletes a remote file.
 - `best` sharpness uses variance of Laplacian; it is a relative ranking within
   one track, not a quality guarantee.
 - CSV row ordering is deterministic per table scan but not a stable public

@@ -5,6 +5,51 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added — permanent Google Drive archive (2026-12-14)
+- One-time `setup.sh` installer: installs the `drive` extra, runs desktop
+  OAuth, creates/verifies the `INGRAV_ARCHIVE` folder tree with a per-class
+  write test, and writes `STORAGE_DRIVE_*` to `.env`. It is idempotent, backs
+  up `.env`, and supports `--client`, `--reauth`, `--reinit`, `--no-browser`,
+  `--skip-write-test` and `--no-install`.
+- `ingrav-drive` now loads `.env` like the main entrypoint, so the configured
+  account, root folder, credentials and token are used by `auth`, `init`,
+  `status`, `drain`, `retry` and `enqueue` without manual exports.
+- Optional permanent image archive: accepted detection crops are queued in a
+  new SQLite `archive_outbox` (core migration 5), uploaded to Google Drive by a
+  bounded background worker, verified against remote id, parent folder,
+  filename, size, MD5 and the recorded SHA-256, and only then removed from the
+  local staging folder.
+- Drive layout mirrors local class grouping:
+  `INGRAV_ARCHIVE/detections/{plural-class}/`, `records/{INV-...}/` and
+  `exports/`. The stable global `EV-` id, camera-local track id, class, camera
+  and checksums stay in SQLite and in Drive `appProperties`; no cross-camera
+  identity is implied.
+- Durable outbox states `pending`, `uploading`, `retry`, `verified`,
+  `local_deleted` and `failed`, with leases, stale-lease recovery, exponential
+  retry backoff, attempt exhaustion and explicit operator retry. Authentication
+  or root-folder failures pause the queue without consuming attempts.
+- Pre-generated Drive file ids plus an evidence-id search make an uncertain
+  upload idempotent: a retry adopts the existing remote file instead of
+  creating a duplicate. A local file is never deleted before verification.
+- Google Drive adapter with lazy optional imports, desktop OAuth/PKCE and the
+  narrow `drive.file` scope. Credentials and tokens are files outside Git; the
+  `drive` extra installs the official client libraries.
+- `ingrav-drive` CLI: `auth`, `init` (create `INGRAV_ARCHIVE`, class folders and
+  optionally self-test writes per class), `status`, `drain`, `retry` and
+  `enqueue` for stored evidence that predates the archive.
+- Engine wiring: an isolated `DriveArchiveWorker` starts only when
+  `STORAGE_DRIVE_ENABLED=true`; `GET /api/health` reports archive readiness,
+  preflight errors, counters and outbox state counts without credentials or
+  paths.
+- `detections.csv` / `evidence_index.csv` now carry archive state, Drive file
+  id and verified/local-deleted timestamps; `ingrav-storage health` reports
+  archive counts and treats a verified, deliberately deleted local file as
+  archived rather than missing.
+- Tests for migration/outbox behaviour, layout mapping, checksum and remote
+  verification, upload/retry/permanent-failure paths, duplicate adoption,
+  local-deletion safety, auth pause, worker lifecycle, configuration, CSV/health
+  integration and the Drive CLI.
+
 ### Added — multi-camera tracking and accuracy tooling (2026-12-14)
 - Four-camera shipped config: `C01` Gate Front (`gate_entry`), `C03` Side View
   (`side_view`), `C07` Rear View (`rear_view`) and `C09` Weighbridge
@@ -65,6 +110,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   review/accept/auto-strict paths, and engine flush-to-visit wiring.
 
 ### Changed — multi-camera tracking and accuracy tooling (2026-12-14)
+- Storage docs, `docs/CONFIG.md`, `docs/modules/MODULE_03.md`,
+  `docs/DECISIONS.md` (D-047) and `.env.example` document the optional
+  `STORAGE_DRIVE_*` archive settings and the `drive` extra. Live Drive
+  authorization and owner-footage archive throughput remain pending.
 - `config/bytetrack_v01.yaml` never existed; `config/tracker_v01.yaml` is the
   single per-camera tracker config, and `DetectorConfig` now defaults to it.
 - Tracker buffers are documented in sampled updates (15 ≈ 3 s at 5 fps), not

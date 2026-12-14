@@ -410,6 +410,19 @@ STORAGE_MAX_IMAGES_PER_TRACK=100
 STORAGE_CSV_AUTO_EXPORT=false
 STORAGE_EXPORT_ON_SHUTDOWN=true
 STORAGE_MIN_FREE_GB=5
+STORAGE_DRIVE_ENABLED=false
+STORAGE_DRIVE_CREDENTIALS_FILE=data/credentials/google_oauth_client.json
+STORAGE_DRIVE_TOKEN_FILE=data/credentials/google_token.json
+STORAGE_DRIVE_ROOT_FOLDER_ID=
+STORAGE_DRIVE_ACCOUNT_EMAIL=datastorage846@gmail.com
+STORAGE_DRIVE_UPLOAD_INTERVAL_S=10
+STORAGE_DRIVE_BATCH_SIZE=5
+STORAGE_DRIVE_MAX_ATTEMPTS=12
+STORAGE_DRIVE_LEASE_S=300
+STORAGE_DRIVE_BACKOFF_BASE_S=15
+STORAGE_DRIVE_BACKOFF_MAX_S=3600
+STORAGE_DRIVE_DELETE_LOCAL=true
+STORAGE_DRIVE_TIMEOUT_S=60
 ```
 
 | Variable | Default | Allowed / meaning |
@@ -430,6 +443,19 @@ STORAGE_MIN_FREE_GB=5
 | `STORAGE_CSV_AUTO_EXPORT` | `false` | Regenerate the combined detection CSV every 60 s. |
 | `STORAGE_EXPORT_ON_SHUTDOWN` | `true` | Regenerate the combined detection CSV during a graceful stop. |
 | `STORAGE_MIN_FREE_GB` | `5` | Evidence writes fail below this free-space floor; `0` disables. |
+| `STORAGE_DRIVE_ENABLED` | `false` | Copy stored detection evidence to Google Drive, verify it and then delete the local file. Requires the `drive` extra. |
+| `STORAGE_DRIVE_CREDENTIALS_FILE` | `{data_dir}/credentials/google_oauth_client.json` | Desktop OAuth client JSON. Never commit it. |
+| `STORAGE_DRIVE_TOKEN_FILE` | `{data_dir}/credentials/google_token.json` | Authorized refresh token, written with mode `0600` where possible. Never commit it. |
+| `STORAGE_DRIVE_ROOT_FOLDER_ID` | empty | `INGRAV_ARCHIVE` folder id from `ingrav-drive init`; required when enabled. |
+| `STORAGE_DRIVE_ACCOUNT_EMAIL` | `datastorage846@gmail.com` | Expected authorized account; a mismatch stops uploads without consuming attempts. |
+| `STORAGE_DRIVE_UPLOAD_INTERVAL_S` | `10` | Seconds between upload batches; must be > 0. |
+| `STORAGE_DRIVE_BATCH_SIZE` | `5` | Files claimed per cycle; must be ≥ 1. |
+| `STORAGE_DRIVE_MAX_ATTEMPTS` | `12` | Upload attempts before a row becomes `failed`; must be ≥ 1. |
+| `STORAGE_DRIVE_LEASE_S` | `300` | Upload lease; an expired lease returns the row to `retry`. |
+| `STORAGE_DRIVE_BACKOFF_BASE_S` | `15` | Exponential retry base in seconds. |
+| `STORAGE_DRIVE_BACKOFF_MAX_S` | `3600` | Retry ceiling; must be ≥ the base. |
+| `STORAGE_DRIVE_DELETE_LOCAL` | `true` | Delete the local file only after the remote copy is verified. Set `false` to keep a local mirror. |
+| `STORAGE_DRIVE_TIMEOUT_S` | `60` | Drive HTTP timeout; must be > 0. |
 
 Detection evidence layout (one folder, flat plural class folders):
 
@@ -457,6 +483,75 @@ ingrav-storage health         # JSON row counts + missing evidence files
 `ingrav-storage` accepts `--db`, `--evidence-root` and `--export-root`
 overrides. `health` exits `1` when a stored evidence row points at a missing
 file.
+
+### Permanent Google Drive archive
+
+`STORAGE_DRIVE_ENABLED=true` turns the local detection folders into a staging
+area. Each stored detection crop is queued in the SQLite `archive_outbox`,
+uploaded by a bounded background worker, verified against Drive metadata, and
+only then removed from local disk. SQLite keeps the evidence row, its global
+`EV-` id, class, camera, track id, checksum and archive state.
+
+First-run setup (one time):
+
+```bash
+./setup.sh --client /path/to/client_secret_....json
+```
+
+`setup.sh` installs the optional `drive` extra, runs desktop OAuth, creates or
+verifies `INGRAV_ARCHIVE` and its class folders, performs a small write test per
+class, and writes `STORAGE_DRIVE_ENABLED=true`, the root folder id and the
+credential/token paths into `.env`. It is safe to rerun: an existing token and
+root are reused. Useful flags are `--reauth` (renew OAuth), `--reinit`
+(re-check folders and repeat the write test), `--no-browser` (headless host),
+`--skip-write-test` and `--no-install`.
+
+The manual sequence remains available if the script is not suitable:
+
+```bash
+pip install -e '.[drive]'
+ingrav-drive auth     # desktop OAuth; token is written outside Git
+ingrav-drive init     # create INGRAV_ARCHIVE and class folders, self-test writes
+# copy the printed STORAGE_DRIVE_ROOT_FOLDER_ID into .env
+# set STORAGE_DRIVE_ENABLED=true, then restart the engine
+```
+
+Drive layout:
+
+```
+INGRAV_ARCHIVE/
+├── detections/
+│   ├── cars/
+│   ├── trucks/
+│   ├── buses/
+│   └── <custom-or-unknown>/
+├── records/<INV-...>/
+└── exports/
+```
+
+The class folders mirror the local plural names; the model's canonical singular
+class stays in SQLite. Remote filenames are the unique local filenames, and
+each file carries `ingrav_evidence_id`, `ingrav_sha256`, camera and record
+properties for duplicate-safe retries.
+
+Operator commands:
+
+```bash
+ingrav-drive status            # offline queue/configuration report
+ingrav-drive status --remote   # also verify account and root folder access
+ingrav-drive drain --limit 100 # bounded manual upload with the same rules
+ingrav-drive retry             # return failed rows to the queue
+ingrav-drive enqueue           # backfill stored evidence that predates the archive
+```
+
+The archive uses the narrow
+`https://www.googleapis.com/auth/drive.file` scope. A local file is never
+deleted before the remote file id, parent folder, size, MD5 and recorded
+SHA-256 all match. Transient failures keep the local file and retry with
+exponential backoff; authentication/configuration failures do not consume the
+attempt budget. The uploader is independent of inference and the camera loop.
+`ingrav-storage health` reports archive state counts and does not count a
+verified, intentionally deleted local file as missing.
 
 ---
 

@@ -37,7 +37,8 @@ Implemented today:
 - Module 03 storage: SQLite records/evidence/detections/model runs, staged
   evidence writes, one detection folder with plural class subfolders, the
   combined `detections.csv`, model-run provenance, detection capture modes and
-  atomic CSV exports;
+  atomic CSV exports; optional permanent Google Drive archive with a durable
+  SQLite outbox, remote verification and delayed local deletion;
 - inbound-goods use case (`inbound_visit`, `INV-{year}-{seq:05d}`), records,
   verification checklist, receipts and `ingrav-inbound` CLI;
 - one-visit multi-camera orchestration: the gate-entry truck tracklet creates
@@ -325,7 +326,8 @@ Limitations:
 - visits stay `open`; there is no automatic visit timeout or closing rule yet;
 - zone events do not yet create/link inbound records; the default `all` policy
   saves detections anyway, while `events_only` waits for that integration;
-- retention/purge, backup/restore, outbox and operator record UI are open;
+- retention/purge, backup/restore, generic `outbox` delivery and operator
+  record UI are open; the separate Drive `archive_outbox` is implemented;
 - the Kalman/IoU tracker is provisional and untuned on site footage; track ids
   are camera-local, never global identities;
 - ANPR accuracy is unmeasured; `config/anpr.yaml` stays `enabled: false`, and

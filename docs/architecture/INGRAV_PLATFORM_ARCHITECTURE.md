@@ -2,7 +2,7 @@
 
 **Reusable foundation for camera-based use cases:** Module 01 *Video Source* · Module 02 *Detection* · Module 03 *Storage*, with capabilities and use cases on top.
 
-**Status:** implementation baseline for `ingrav` 0.2.0 with live detection routed through Module 03 · **Updated:** 12 Dec 2026
+**Status:** implementation baseline for `ingrav` 0.2.0 with live detection routed through Module 03 and an optional permanent Google Drive archive · **Updated:** 14 Dec 2026
 **Basis:** the local repository was read and exercised. Test results on this date: `753 passed, 8 skipped`, `ruff check` clean, `ruff format --check` clean, `mypy src` clean, `lint-imports` clean.
 **Supersedes:** `INGRAV_ARCHITECTURE.md` §4–§8 for structural layout. Domain designs for ANPR, events and the transaction record remain valid and are re-homed here.
 
@@ -434,7 +434,7 @@ Selection rules:
 
 ### 9.1 Responsibility
 
-Persist generic records, timelines, snapshots, evidence pointers, detections, model runs and exports without knowing the use case or model. Bytes stay on the filesystem; the database stores facts and relative paths.
+Persist generic records, timelines, snapshots, evidence pointers, detections, model runs and exports without knowing the use case or model. Bytes stay on the filesystem; the database stores facts and relative paths. When the permanent Drive archive is enabled, local detection images are staging only: a durable outbox uploads, verifies and only then removes the local copy.
 
 ### 9.2 Implemented schema
 
@@ -494,6 +494,19 @@ model_runs(
 );
 
 audit(...); counters(namespace, period, last_seq); outbox(...);
+
+-- core migration 5: durable Drive archive queue
+archive_outbox(
+  archive_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  evidence_id TEXT NOT NULL UNIQUE,
+  state TEXT NOT NULL CHECK (state IN
+    ('pending','uploading','retry','verified','local_deleted','failed')),
+  attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT NOT NULL,
+  lease_until TEXT, drive_file_id TEXT, drive_parent_id TEXT, drive_name TEXT,
+  remote_size INTEGER, remote_md5 TEXT, last_error TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  verified_at TEXT, local_deleted_at TEXT
+);
 ```
 
 Namespaces currently in use:
@@ -515,9 +528,13 @@ Namespaces currently in use:
 | `DetectionRepository` | Append detections with track/model/evidence metadata, attach evidence outcome, link to records, list by record/camera/all, count, delete. |
 | `ModelRunRepository` | Start/finish/get/list reproducible model runs. |
 | `StorageExporter` | Rebuild the combined `detections.csv` from SQLite with real-file checks; `export_all` writes the optional audit CSVs for `--full`. |
+| `ArchiveOutbox` | Durable Drive upload state machine: enqueue/backfill, leases, stale recovery, retry/failed transitions and remote metadata. |
+| `ArchiveService` | Upload one file, verify remote id/parent/size/MD5/SHA-256, then delete the local copy; resumes verified cleanups. |
+| `GoogleDriveGateway` | Lazy Google API adapter (`drive.file` scope), folder find/create, evidence-id search, resumable upload and error mapping. |
+| `DriveArchiveWorker` | Bounded background loop with preflight, account check, retries and fail-soft health for the engine. |
 | Exporters | `Column`, dot/JSON-pointer path resolution, atomic CSV, locked append, JSONL, formula-injection guard. |
 
-**Not implemented:** separate `IdService` class, `memory` adapter, Postgres adapter, audit repository, outbox worker, backup/restore API, retention/purge jobs, evidence manifest verification CLI.
+**Not implemented:** separate `IdService` class, `memory` adapter, Postgres adapter, audit repository, generic `outbox` delivery, backup/restore API, retention/purge jobs, evidence manifest verification CLI.
 
 ### 9.4 IDs
 
@@ -905,7 +922,7 @@ Rollback remains the `pre-restructure` tag; every stage is intended to be a smal
 | R1 | contracts/runtime/import boundaries/shims | **Done**; import-linter added (`.importlinter`, import-linter job in CI) and wired into the quality job; pydantic-settings still open. |
 | R2 | Module 01 sources and reader | **Done for OpenCV, RTSP/file/webcam/image_dir/url/push**; PyAV/record/probe CLI open. |
 | R3 | Module 02 registry/backends/pipeline | **Done for YOLO/Mirage/fake + registry selection; frame gate, model loader and the shared detection service are in place**; hot reload open. |
-| R4 | Module 03 schema/evidence/exporters/CLI | **Done for records, evidence, detections, model runs, CSV/receipt/CLI**; retention/backup/outbox open. |
+| R4 | Module 03 schema/evidence/exporters/CLI | **Done for records, evidence, detections, model runs, CSV/receipt/CLI and the optional Drive archive outbox/worker/CLI**; retention/backup open. |
 | R5 | Foundation-only end-to-end + storage ports in web | **Done for live detection**: bounded Module 03 worker, flat plural class folders, combined CSV, schema v2; zone-event links open. |
 | R6 | Capabilities re-homed | ANPR and IoU tracking **done**; zone events **not done**; `cargo_inspection/` is an inert skeleton. |
 | R7 | Inbound-goods v0 | Record lifecycle, verification, evidence and exports **done**; event-driven creation/operator UI **not done**. |

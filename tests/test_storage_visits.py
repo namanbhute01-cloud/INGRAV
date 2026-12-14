@@ -61,7 +61,7 @@ def test_v4_migration_upgrades_a_v3_database_in_place(tmp_path) -> None:
                       '2026-12-14T16:00:05Z')
             """
         )
-        assert apply_migrations(connection, CORE_MIGRATIONS, namespace="core") == (4,)
+        assert apply_migrations(connection, CORE_MIGRATIONS, namespace="core") == (4, 5)
         assert connection.execute("SELECT COUNT(*) FROM tracklets").fetchone()[0] == 1
         tables = {
             str(row["name"])
@@ -70,6 +70,7 @@ def test_v4_migration_upgrades_a_v3_database_in_place(tmp_path) -> None:
             ).fetchall()
         }
         assert {"vehicle_visits", "visit_tracklets", "association_candidates"} <= tables
+        assert "archive_outbox" in tables
     finally:
         connection.close()
 

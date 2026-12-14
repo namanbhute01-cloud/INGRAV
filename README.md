@@ -190,9 +190,22 @@ ingrav-storage health         # row counts + stored rows whose file is missing
 
 `detections.csv` is rebuilt from SQLite with an atomic replace, so running the
 command twice produces identical bytes. It carries the class, confidence, box,
-track, model provenance, evidence path/status and record link for every
-detection. `--full` additionally writes `evidence_index.csv`,
+track, model provenance, evidence path/status, record link and archive state for
+every detection. `--full` additionally writes `evidence_index.csv`,
 `model_runs.csv` and `inbound_events.csv` for audit.
+
+Accepted detection crops can also be archived permanently to Google Drive. Run
+the one-time setup, then start normally:
+
+```bash
+./setup.sh --client /path/to/client_secret_....json
+./start.sh
+```
+
+The local detection folders become staging only: a bounded worker uploads each
+crop, verifies the remote copy, and deletes the local file only after
+verification. The setup writes `STORAGE_DRIVE_*` into `.env`; see
+[`docs/CONFIG.md`](docs/CONFIG.md#module-03-storage-env).
 
 ### Inbound-goods CLI
 

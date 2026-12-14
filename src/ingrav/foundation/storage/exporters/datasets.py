@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ingrav.foundation.storage.archive.outbox import ArchiveOutbox
 from ingrav.foundation.storage.database.detections import (
     DetectionRepository,
     ModelRunRepository,
@@ -48,6 +49,10 @@ DETECTION_COLUMNS: tuple[Column, ...] = (
     Column("evidence_size_bytes", "evidence_size_bytes"),
     Column("evidence_width", "evidence_width"),
     Column("evidence_height", "evidence_height"),
+    Column("archive_state", "archive_state"),
+    Column("archive_drive_file_id", "archive_drive_file_id"),
+    Column("archive_verified_at", "archive_verified_at"),
+    Column("archive_local_deleted_at", "archive_local_deleted_at"),
     Column("record_id", "record_id"),
 )
 
@@ -65,6 +70,10 @@ EVIDENCE_COLUMNS: tuple[Column, ...] = (
     Column("width", "width"),
     Column("height", "height"),
     Column("status", "status"),
+    Column("archive_state", "archive_state"),
+    Column("archive_drive_file_id", "archive_drive_file_id"),
+    Column("archive_verified_at", "archive_verified_at"),
+    Column("archive_local_deleted_at", "archive_local_deleted_at"),
 )
 
 MODEL_RUN_COLUMNS: tuple[Column, ...] = (
@@ -128,6 +137,7 @@ class StorageExporter:
         self.detections = DetectionRepository(store)
         self.evidence = EvidenceRepository(store)
         self.model_runs = ModelRunRepository(store)
+        self.archive = ArchiveOutbox(store)
 
     @property
     def detection_dataset_path(self) -> Path:
@@ -159,11 +169,13 @@ class StorageExporter:
 
     def export_detections(self, path: str | Path) -> ExportResult:
         evidence_by_id = {item.evidence_id: item for item in self.evidence.list_all()}
+        archive_by_id = {item.evidence_id: item for item in self.archive.list_all()}
         rows = []
         missing = 0
         for row in self.detections.list_all():
             box = row.box
             evidence = evidence_by_id.get(row.evidence_id) if row.evidence_id else None
+            archive = archive_by_id.get(row.evidence_id) if row.evidence_id else None
             evidence_path = row.evidence_path or (evidence.rel_path if evidence else None)
             file_exists = ""
             if evidence is not None and evidence.status.value == "stored":
@@ -171,7 +183,8 @@ class StorageExporter:
                     file_exists = "yes"
                 else:
                     file_exists = "no"
-                    missing += 1
+                    if archive is None or not archive.verified:
+                        missing += 1
             rows.append(
                 {
                     "detection_id": row.detection_id,
@@ -198,6 +211,10 @@ class StorageExporter:
                     "evidence_size_bytes": evidence.size if evidence else None,
                     "evidence_width": evidence.width if evidence else None,
                     "evidence_height": evidence.height if evidence else None,
+                    "archive_state": archive.status.value if archive else None,
+                    "archive_drive_file_id": archive.drive_file_id if archive else None,
+                    "archive_verified_at": _iso(archive.verified_at) if archive else "",
+                    "archive_local_deleted_at": (_iso(archive.local_deleted_at) if archive else ""),
                     "record_id": row.record_id,
                 }
             )
@@ -205,15 +222,17 @@ class StorageExporter:
         return ExportResult(path=target, rows=len(rows), missing_files=missing)
 
     def export_evidence_index(self, path: str | Path) -> ExportResult:
+        archive_by_id = {item.evidence_id: item for item in self.archive.list_all()}
         rows = []
         missing = 0
         for item in self.evidence.list_all():
+            archive = archive_by_id.get(item.evidence_id)
             file_path = ""
             if item.status.value == "stored":
                 candidate = self.evidence_root / item.rel_path
                 if candidate.is_file():
                     file_path = item.rel_path
-                else:
+                elif archive is None or not archive.verified:
                     missing += 1
             rows.append(
                 {
@@ -230,6 +249,10 @@ class StorageExporter:
                     "width": item.width,
                     "height": item.height,
                     "status": item.status.value,
+                    "archive_state": archive.status.value if archive else None,
+                    "archive_drive_file_id": archive.drive_file_id if archive else None,
+                    "archive_verified_at": _iso(archive.verified_at) if archive else "",
+                    "archive_local_deleted_at": (_iso(archive.local_deleted_at) if archive else ""),
                 }
             )
         target = write_csv(path, EVIDENCE_COLUMNS, rows)

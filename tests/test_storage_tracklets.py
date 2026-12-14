@@ -43,7 +43,11 @@ def test_migration_upgrades_a_v2_database_in_place(tmp_path) -> None:
             VALUES ('C01', '2026-12-14T12:00:00Z', 'truck', 0.9)
             """
         )
-        assert apply_migrations(connection, CORE_MIGRATIONS, namespace="core") == (3, 4)
+        assert apply_migrations(connection, CORE_MIGRATIONS, namespace="core") == (
+            3,
+            4,
+            5,
+        )
         assert connection.execute("SELECT COUNT(*) FROM detections").fetchone()[0] == 1
         columns = {
             str(row["name"])

@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from ingrav.apps.cli.storage_cli import main
+from ingrav.foundation.storage.archive.outbox import ArchiveOutbox
 from ingrav.foundation.storage.database.detections import (
     DetectionRepository,
     ModelRunRepository,
@@ -144,6 +145,42 @@ def test_health_reports_counts_and_missing_files(
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is False
     assert payload["missing_files"]["count"] == 1
+
+
+def test_health_reports_archive_states_without_counting_archived_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _seed(tmp_path)
+    store = RecordStore(tmp_path / "site.db")
+    try:
+        evidence = EvidenceRepository(store).list_all()
+        detection_evidence = next(
+            item for item in evidence if item.rel_path.startswith("detections/")
+        )
+        outbox = ArchiveOutbox(store)
+        assert outbox.enqueue(detection_evidence.evidence_id, now=WHEN) is not None
+        outbox.mark_verified(
+            detection_evidence.evidence_id,
+            drive_file_id="drive-999",
+            drive_parent_id="folder-trucks",
+            drive_name="crop.jpg",
+            remote_size=123,
+            remote_md5="a" * 32,
+            now=WHEN,
+        )
+        outbox.mark_local_deleted(detection_evidence.evidence_id, now=WHEN)
+    finally:
+        store.close()
+    (tmp_path / "events" / detection_evidence.rel_path).unlink()
+
+    assert main(_args(tmp_path, "health")) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["missing_files"] == {"count": 0, "sample": []}
+    assert payload["archive"]["states"]["local_deleted"] == 1
+    assert payload["archive"]["verified"] == 1
+    assert payload["archive"]["failed"] == 0
+    assert payload["archive"]["awaiting_upload"] == 0
 
 
 def test_export_survives_a_missing_database_directory(
