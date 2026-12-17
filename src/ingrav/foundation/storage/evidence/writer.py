@@ -63,6 +63,39 @@ def _evidence_from_row(row: sqlite3.Row) -> EvidenceFile:
     )
 
 
+def _evidence_filters(
+    *,
+    status: str | None = None,
+    record_id: str | None = None,
+    camera_id: str | None = None,
+    class_name: str | None = None,
+    detection_id: int | None = None,
+    q: str | None = None,
+) -> tuple[str, list[object]]:
+    clauses: list[str] = []
+    params: list[object] = []
+    for column, value in (
+        ("status", status),
+        ("record_id", record_id),
+        ("camera_id", camera_id),
+        ("class_name", class_name),
+    ):
+        if value is not None:
+            clauses.append(f"{column} = ?")
+            params.append(value)
+    if detection_id is not None:
+        clauses.append("detection_id = ?")
+        params.append(detection_id)
+    if q is not None and q.strip():
+        like = f"%{q.strip()}%"
+        clauses.append(
+            "(evidence_id LIKE ? OR record_id LIKE ? OR camera_id LIKE ? OR rel_path LIKE ?)"
+        )
+        params.extend([like, like, like, like])
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    return where, params
+
+
 class EvidenceRepository:
     """CRUD for ``evidence_files`` using the record store's single connection."""
 
@@ -182,6 +215,64 @@ class EvidenceRepository:
                 (limit,),
             ).fetchall()
             return [_evidence_from_row(row) for row in rows]
+
+    def query(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        status: str | None = None,
+        record_id: str | None = None,
+        camera_id: str | None = None,
+        class_name: str | None = None,
+        detection_id: int | None = None,
+        q: str | None = None,
+    ) -> list[EvidenceFile]:
+        """Return filtered evidence newest first, for the operator dashboard."""
+        if limit <= 0:
+            raise ValueError("limit must be > 0")
+        if offset < 0:
+            raise ValueError("offset must be >= 0")
+        where, params = _evidence_filters(
+            status=status,
+            record_id=record_id,
+            camera_id=camera_id,
+            class_name=class_name,
+            detection_id=detection_id,
+            q=q,
+        )
+        with self.store._lock:
+            rows = self.store.connection.execute(
+                f"SELECT * FROM evidence_files{where} "
+                "ORDER BY created_at DESC, evidence_id DESC LIMIT ? OFFSET ?",
+                [*params, limit, offset],
+            ).fetchall()
+        return [_evidence_from_row(row) for row in rows]
+
+    def count(
+        self,
+        *,
+        status: str | None = None,
+        record_id: str | None = None,
+        camera_id: str | None = None,
+        class_name: str | None = None,
+        detection_id: int | None = None,
+        q: str | None = None,
+    ) -> int:
+        """Count evidence rows matching the filters."""
+        where, params = _evidence_filters(
+            status=status,
+            record_id=record_id,
+            camera_id=camera_id,
+            class_name=class_name,
+            detection_id=detection_id,
+            q=q,
+        )
+        with self.store._lock:
+            row = self.store.connection.execute(
+                f"SELECT COUNT(*) FROM evidence_files{where}", params
+            ).fetchone()
+        return int(row[0]) if row else 0
 
     def list_for_detection(self, detection_id: int) -> list[EvidenceFile]:
         with self.store._lock:

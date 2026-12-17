@@ -931,6 +931,16 @@ class VisionEngine:
         return self._storage_config
 
     @property
+    def record_store(self) -> RecordStore | None:
+        """The shared read/write record store, or ``None`` when storage is off."""
+        return self._record_store
+
+    @property
+    def storage_error(self) -> str | None:
+        """The last fail-soft storage startup error, if any."""
+        return self._storage_error
+
+    @property
     def event_bus(self) -> EventBus | None:
         """The process-wide plate event bus, when configured."""
         return self._event_bus
@@ -1191,6 +1201,20 @@ class VisionEngine:
                     "roi": roi.model_dump(mode="json"),
                     "roi_version": state.version,
                     "roi_imgsz": imgsz,
+                    "role": camera.role,
+                    "enabled": camera.enabled,
+                    "source_type": camera.source.type,
+                    "detector": {
+                        "backend": camera.detector.backend,
+                        "model": camera.detector.model,
+                        "device": camera.detector.device,
+                        "classes": list(camera.detector.classes),
+                        "conf": camera.detector.conf,
+                        "iou": camera.detector.iou,
+                        "max_det": camera.detector.max_det,
+                        "imgsz_min": camera.detector.imgsz_min,
+                        "imgsz_max": camera.detector.imgsz_max,
+                    },
                 }
             )
         return result

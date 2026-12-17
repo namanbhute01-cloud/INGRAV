@@ -52,6 +52,22 @@ logging:
 | `logging.level` | enum | `INFO` | Root log level. |
 | `logging.json` | bool | `true` | One JSON object per line when true. |
 
+### Separate operator dashboard
+
+The React dashboard in `../dashboard/` is a separate application. Its
+read-only API lives under `/api/dashboard/` and reuses the same engine and
+SQLite store. Cross-origin calls from the dashboard dev or preview server are
+allowed only for the origins named in `INGRAV_DASHBOARD_ORIGINS`
+(comma-separated, no wildcard):
+
+```bash
+INGRAV_DASHBOARD_ORIGINS=http://localhost:8081,http://127.0.0.1:8081
+```
+
+The default allows local ports 8080, 8081 and 4173. Put the dashboard and API
+on one origin (for example behind a reverse proxy) and leave the variable
+empty to disable CORS entirely.
+
 ---
 
 ## `cameras.yaml`

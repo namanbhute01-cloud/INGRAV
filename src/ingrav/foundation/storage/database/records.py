@@ -15,7 +15,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TypedDict, TypeVar
 
 from ingrav.contracts.records import LogEntry, Record
 from ingrav.contracts.status import VerificationStatus
@@ -24,6 +24,14 @@ from ingrav.foundation.storage.database.schema import CORE_MIGRATIONS
 from ingrav.foundation.storage.database.sqlite import connect_database
 
 _T = TypeVar("_T")
+
+
+class RecordCounts(TypedDict):
+    """Aggregate counts for one record type."""
+
+    total: int
+    by_state: dict[str, int]
+    by_status: dict[str, int]
 
 
 class StorageError(RuntimeError):
@@ -221,6 +229,28 @@ class RecordStore:
 
         return self._run(operation)
 
+    def record_counts(self, record_type: str) -> RecordCounts:
+        """Aggregate one record type by lifecycle state and verification status."""
+        with self._lock:
+            total_row = self.connection.execute(
+                "SELECT COUNT(*) FROM records WHERE record_type = ?", (record_type,)
+            ).fetchone()
+            state_rows = self.connection.execute(
+                "SELECT state, COUNT(*) FROM records WHERE record_type = ? "
+                "GROUP BY state ORDER BY state",
+                (record_type,),
+            ).fetchall()
+            status_rows = self.connection.execute(
+                "SELECT status, COUNT(*) FROM records WHERE record_type = ? "
+                "GROUP BY status ORDER BY status",
+                (record_type,),
+            ).fetchall()
+        return {
+            "total": int(total_row[0]) if total_row else 0,
+            "by_state": {str(row[0] or "unknown"): int(row[1]) for row in state_rows},
+            "by_status": {str(row[0] or "unknown"): int(row[1]) for row in status_rows},
+        }
+
     def list_records(
         self,
         *,
@@ -404,6 +434,16 @@ class RecordStore:
             return [_log_from_row(row) for row in rows]
 
         return self._run(operation)
+
+    def list_recent_log(self, *, limit: int = 50) -> list[LogEntry]:
+        """Return newest log entries first, for the operator dashboard."""
+        if limit <= 0:
+            raise ValueError("limit must be > 0")
+        with self._lock:
+            rows = self.connection.execute(
+                "SELECT * FROM record_log ORDER BY seq DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [_log_from_row(row) for row in rows]
 
     def snapshots(self, record_id: str) -> list[dict[str, Any]]:
         """Return snapshot metadata oldest first."""

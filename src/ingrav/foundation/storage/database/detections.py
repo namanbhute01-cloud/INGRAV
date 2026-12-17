@@ -69,6 +69,50 @@ def _parse(value: object) -> datetime | None:
     return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(timezone.utc)
 
 
+def _model_run_from_row(row: sqlite3.Row) -> ModelRun:
+    return ModelRun(
+        model_run_id=str(row["model_run_id"]),
+        model_id=str(row["model_id"]),
+        backend=str(row["backend"]),
+        version=str(row["version"]) if row["version"] is not None else None,
+        sha256=str(row["sha256"]) if row["sha256"] is not None else None,
+        device=str(row["device"]) if row["device"] is not None else None,
+        imgsz=int(row["imgsz"]) if row["imgsz"] is not None else None,
+        started_at=_parse(row["started_at"]),
+        ended_at=_parse(row["ended_at"]),
+        config=__import__("json").loads(str(row["config_json"] or "{}")),
+    )
+
+
+def _detection_filters(
+    *,
+    camera_id: str | None = None,
+    record_id: str | None = None,
+    class_name: str | None = None,
+    q: str | None = None,
+) -> tuple[str, list[object]]:
+    clauses: list[str] = []
+    params: list[object] = []
+    if camera_id is not None:
+        clauses.append("camera_id = ?")
+        params.append(camera_id)
+    if record_id is not None:
+        clauses.append("record_id = ?")
+        params.append(record_id)
+    if class_name is not None:
+        clauses.append("class_name = ?")
+        params.append(class_name)
+    if q is not None and q.strip():
+        like = f"%{q.strip()}%"
+        clauses.append(
+            "(camera_id LIKE ? OR class_name LIKE ? OR CAST(track_id AS TEXT) LIKE ? "
+            "OR CAST(id AS TEXT) LIKE ?)"
+        )
+        params.extend([like, like, like, like])
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    return where, params
+
+
 def _row(row: sqlite3.Row) -> DetectionRow:
     box = None
     if row["x1"] is not None:
@@ -198,6 +242,34 @@ class DetectionRepository:
             ).fetchall()
         return [_row(row) for row in rows]
 
+    def query(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        camera_id: str | None = None,
+        record_id: str | None = None,
+        class_name: str | None = None,
+        q: str | None = None,
+    ) -> list[DetectionRow]:
+        """Return filtered detections newest first, for the operator dashboard."""
+        if limit <= 0:
+            raise ValueError("limit must be > 0")
+        if offset < 0:
+            raise ValueError("offset must be >= 0")
+        where, params = _detection_filters(
+            camera_id=camera_id,
+            record_id=record_id,
+            class_name=class_name,
+            q=q,
+        )
+        with self.store._lock:
+            rows = self.store.connection.execute(
+                f"SELECT * FROM detections{where} ORDER BY id DESC LIMIT ? OFFSET ?",
+                [*params, limit, offset],
+            ).fetchall()
+        return [_row(row) for row in rows]
+
     def list_all(self, *, limit: int = 1_000_000, after_id: int = 0) -> list[DetectionRow]:
         """Return detections oldest first, for CSV regeneration."""
         with self.store._lock:
@@ -253,22 +325,43 @@ class DetectionRepository:
                 raise
         return int(cursor.rowcount)
 
-    def count(self, *, record_id: str | None = None, camera_id: str | None = None) -> int:
+    def count(
+        self,
+        *,
+        record_id: str | None = None,
+        camera_id: str | None = None,
+        class_name: str | None = None,
+        q: str | None = None,
+    ) -> int:
         """Count stored detections matching the filters."""
-        clauses: list[str] = []
-        params: list[object] = []
-        if record_id is not None:
-            clauses.append("record_id = ?")
-            params.append(record_id)
-        if camera_id is not None:
-            clauses.append("camera_id = ?")
-            params.append(camera_id)
-        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        where, params = _detection_filters(
+            camera_id=camera_id,
+            record_id=record_id,
+            class_name=class_name,
+            q=q,
+        )
         with self.store._lock:
             row = self.store.connection.execute(
                 f"SELECT COUNT(*) FROM detections{where}", params
             ).fetchone()
         return int(row[0]) if row else 0
+
+    def class_counts(self) -> dict[str, int]:
+        """Count detections per canonical class, largest group first."""
+        with self.store._lock:
+            rows = self.store.connection.execute(
+                "SELECT class_name, COUNT(*) FROM detections "
+                "GROUP BY class_name ORDER BY COUNT(*) DESC, class_name"
+            ).fetchall()
+        return {str(row[0]): int(row[1]) for row in rows}
+
+    def last_captured_at(self) -> datetime | None:
+        """Return the newest capture timestamp, or ``None`` with no rows."""
+        with self.store._lock:
+            row = self.store.connection.execute(
+                "SELECT MAX(captured_at) FROM detections"
+            ).fetchone()
+        return _parse(row[0]) if row and row[0] is not None else None
 
     def delete_for_records(self, record_ids: Sequence[str]) -> int:
         """Delete detections attached to the given records (retention hook)."""
@@ -352,21 +445,18 @@ class ModelRunRepository:
                 "SELECT * FROM model_runs ORDER BY started_at, model_run_id LIMIT ?",
                 (limit,),
             ).fetchall()
-        return [
-            ModelRun(
-                model_run_id=str(row["model_run_id"]),
-                model_id=str(row["model_id"]),
-                backend=str(row["backend"]),
-                version=str(row["version"]) if row["version"] is not None else None,
-                sha256=str(row["sha256"]) if row["sha256"] is not None else None,
-                device=str(row["device"]) if row["device"] is not None else None,
-                imgsz=int(row["imgsz"]) if row["imgsz"] is not None else None,
-                started_at=_parse(row["started_at"]),
-                ended_at=_parse(row["ended_at"]),
-                config=__import__("json").loads(str(row["config_json"] or "{}")),
-            )
-            for row in rows
-        ]
+        return [_model_run_from_row(row) for row in rows]
+
+    def list_recent(self, *, limit: int = 20) -> list[ModelRun]:
+        """Return the newest model runs first, for the operator dashboard."""
+        if limit <= 0:
+            raise ValueError("limit must be > 0")
+        with self.store._lock:
+            rows = self.store.connection.execute(
+                "SELECT * FROM model_runs ORDER BY started_at DESC, model_run_id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [_model_run_from_row(row) for row in rows]
 
     def get(self, model_run_id: str) -> ModelRun | None:
         """Return one run or ``None``."""
